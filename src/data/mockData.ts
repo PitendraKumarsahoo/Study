@@ -31,6 +31,7 @@ export const mockUserProfile: UserProfile = {
   totalXp: 3850,
   studyGoalMinutes: 60,
   studyTimeMinutes: 42,
+  studyPoints: 120,
   weakSubjects: ['Clinical Biochemistry', 'Cytology'],
   strongSubjects: ['Hematology', 'Clinical Pathology', 'Bacteriology'],
   completedChaptersCount: 18,

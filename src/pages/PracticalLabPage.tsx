@@ -440,7 +440,7 @@ export const PracticalLabPage: React.FC = () => {
 
   // Selected experiment, tab, and other clinical states
   const [selectedExpId, setSelectedExpId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'manual' | 'simulator' | 'observations' | 'safety' | 'viva' | 'assessment'>('manual');
+  const [activeTab, setActiveTab] = useState<'manual' | 'simulator' | 'anatomy' | 'observations' | 'safety' | 'viva' | 'assessment'>('manual');
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
 
@@ -459,6 +459,10 @@ export const PracticalLabPage: React.FC = () => {
   const [benedictBoilingTime, setBenedictBoilingTime] = useState<number>(0); // in seconds
   const [isBenedictBoiling, setIsBenedictBoiling] = useState<boolean>(false);
   const [benedictColorOutcome, setBenedictColorOutcome] = useState<'blue' | 'green' | 'yellow' | 'brick_red'>('blue');
+
+  // Equipment Anatomy Interactive states
+  const [selectedAnatomyEquipment, setSelectedAnatomyEquipment] = useState<'microscope' | 'centrifuge' | 'hemocytometer'>('microscope');
+  const [selectedAnatomyPart, setSelectedAnatomyPart] = useState<string>('eyepiece');
 
   // State for Practical Record Book (saved locally per experiment)
   const [recordBookNotes, setRecordBookNotes] = useState<string>('');
@@ -1126,6 +1130,7 @@ export const PracticalLabPage: React.FC = () => {
                   {[
                     { id: 'manual', name: 'Study Manual', icon: BookOpen },
                     { id: 'simulator', name: 'Virtual Simulator', icon: Microscope },
+                    { id: 'anatomy', name: 'Equipment Anatomy', icon: Layers },
                     { id: 'observations', name: 'Record Book', icon: FileText },
                     { id: 'safety', name: 'Lab Safety', icon: ShieldAlert },
                     { id: 'viva', name: 'Viva Training', icon: HelpCircle },
@@ -1433,6 +1438,307 @@ export const PracticalLabPage: React.FC = () => {
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* TAB 2.5: EQUIPMENT ANATOMY & OVERLAYS */}
+                {activeTab === 'anatomy' && (
+                  <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-6">
+                    <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex flex-wrap justify-between items-center gap-2">
+                      <div>
+                        <h4 className="font-display font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                          <Layers className="text-blue-600" size={18} />
+                          Clinical Equipment Interactive Anatomy
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Select a fundamental DMLT diagnostic tool below to inspect components, click/hover hotspots, and study operating guidelines.
+                        </p>
+                      </div>
+
+                      <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                        {(['microscope', 'centrifuge', 'hemocytometer'] as const).map(eq => (
+                          <button
+                            key={eq}
+                            onClick={() => {
+                              setSelectedAnatomyEquipment(eq);
+                              setSelectedAnatomyPart(
+                                eq === 'microscope' ? 'eyepiece' :
+                                eq === 'centrifuge' ? 'rotor' : 'coverslip'
+                              );
+                              addXp(5);
+                            }}
+                            className={`px-3 py-1.5 text-[10px] font-extrabold rounded-lg transition-all cursor-pointer ${
+                              selectedAnatomyEquipment === eq
+                                ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-sky-300 shadow-sm'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+                            }`}
+                          >
+                            {eq === 'microscope' ? 'Microscope' :
+                             eq === 'centrifuge' ? 'Centrifuge' : 'Hemocytometer'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                      {/* Left: Schematic Layout with Clickable Overlays */}
+                      <div className="md:col-span-6 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/60 rounded-2xl p-4 flex flex-col items-center justify-center relative aspect-square shadow-inner overflow-hidden min-h-[340px]">
+                        <span className="absolute top-3 left-3 text-[10px] font-mono text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                          Interactive Blueprint View
+                        </span>
+
+                        {/* Microscope SVG */}
+                        {selectedAnatomyEquipment === 'microscope' && (
+                          <svg viewBox="0 0 100 100" className="w-full h-full max-h-[280px]">
+                            {/* Base */}
+                            <rect x="30" y="86" width="40" height="7" rx="2" fill="#334155" stroke="#1e293b" strokeWidth="1" />
+                            {/* Light source */}
+                            <circle cx="50" cy="83" r="5" fill="#f59e0b" className="animate-pulse" opacity="0.8" />
+                            {/* Arm */}
+                            <path d="M 32 86 C 20 70 20 40 40 22 C 45 18 47 13 46 8 L 48 8" fill="none" stroke="#475569" strokeWidth="6" strokeLinecap="round" />
+                            {/* Coarse knob */}
+                            <circle cx="28" cy="70" r="5" fill="#1e293b" stroke="#334155" strokeWidth="1" />
+                            <circle cx="28" cy="70" r="2.5" fill="#64748b" />
+                            {/* Fine knob */}
+                            <circle cx="33" cy="75" r="3.5" fill="#475569" stroke="#64748b" strokeWidth="1" />
+                            {/* Objective Turret */}
+                            <ellipse cx="50" cy="35" rx="10" ry="3.5" fill="#1e293b" />
+                            {/* Objectives */}
+                            <rect x="42" y="38" width="4" height="9" fill="#94a3b8" rx="1" />
+                            <rect x="48" y="38" width="4" height="11" fill="#cbd5e1" rx="1" />
+                            <rect x="54" y="38" width="4" height="13" fill="#0284c7" rx="1" />
+                            {/* Stage */}
+                            <rect x="34" y="52" width="32" height="3" rx="1" fill="#1e293b" />
+                            {/* Condenser */}
+                            <path d="M 46 55 L 54 55 L 52 61 L 48 61 Z" fill="#64748b" />
+                            {/* Eyepiece tube */}
+                            <rect x="48" y="10" width="4" height="14" fill="#64748b" />
+                            {/* Eyepiece */}
+                            <rect x="46" y="5" width="8" height="5" rx="1" fill="#0f172a" />
+
+                            {/* Indicator Pointer lines */}
+                            <line x1="50" y1="7" x2="38" y2="7" stroke="#38bdf8" strokeWidth="0.5" strokeDasharray="1" />
+                            <line x1="50" y1="38" x2="38" y2="38" stroke="#38bdf8" strokeWidth="0.5" strokeDasharray="1" />
+                            <line x1="50" y1="53" x2="28" y2="53" stroke="#38bdf8" strokeWidth="0.5" strokeDasharray="1" />
+                            <line x1="50" y1="58" x2="32" y2="58" stroke="#38bdf8" strokeWidth="0.5" strokeDasharray="1" />
+                          </svg>
+                        )}
+
+                        {/* Centrifuge SVG */}
+                        {selectedAnatomyEquipment === 'centrifuge' && (
+                          <svg viewBox="0 0 100 100" className="w-full h-full max-h-[280px]">
+                            {/* Main Housing */}
+                            <path d="M 18 84 L 82 84 L 76 38 L 24 38 Z" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1.5" />
+                            <rect x="25" y="84" width="50" height="4" fill="#475569" rx="1" />
+                            {/* Lid open indicator */}
+                            <ellipse cx="50" cy="38" rx="26" ry="5" fill="#cbd5e1" stroke="#94a3b8" strokeWidth="1" />
+                            {/* Centrifugal Bowl */}
+                            <ellipse cx="50" cy="54" rx="20" ry="12" fill="#1e293b" />
+                            {/* Centrifuge Spindle */}
+                            <circle cx="50" cy="54" r="3.5" fill="#cbd5e1" />
+                            {/* Diagonal buckets */}
+                            <line x1="50" y1="54" x2="36" y2="46" stroke="#0284c7" strokeWidth="4.5" strokeLinecap="round" />
+                            <line x1="50" y1="54" x2="64" y2="62" stroke="#e11d48" strokeWidth="4.5" strokeLinecap="round" />
+                            {/* Control Area */}
+                            <rect x="30" y="72" width="40" height="8" rx="2" fill="#1e293b" />
+                            {/* Speed Dial */}
+                            <circle cx="38" cy="76" r="2.5" fill="#64748b" />
+                            {/* Timer Dial */}
+                            <circle cx="62" cy="76" r="2.5" fill="#64748b" />
+                          </svg>
+                        )}
+
+                        {/* Hemocytometer SVG */}
+                        {selectedAnatomyEquipment === 'hemocytometer' && (
+                          <svg viewBox="0 0 100 100" className="w-full h-full max-h-[280px]">
+                            {/* Glass Plate */}
+                            <rect x="15" y="25" width="70" height="50" rx="3" fill="#f1f5f9" stroke="#cbd5e1" strokeWidth="1.5" />
+                            {/* Left Support Rail */}
+                            <rect x="22" y="25" width="10" height="50" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="0.5" />
+                            {/* Right Support Rail */}
+                            <rect x="68" y="25" width="10" height="50" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="0.5" />
+                            {/* Central counting platforms */}
+                            <rect x="36" y="25" width="28" height="50" fill="#94a3b8" stroke="#475569" strokeWidth="0.5" opacity="0.6" />
+                            {/* H-Moat Grooves */}
+                            <rect x="33" y="25" width="3" height="50" fill="#475569" opacity="0.3" />
+                            <rect x="64" y="25" width="3" height="50" fill="#475569" opacity="0.3" />
+                            <rect x="33" y="48" width="34" height="4" fill="#475569" opacity="0.3" />
+                            {/* Laser-etched ruling grids */}
+                            <rect x="48" y="36" width="4" height="4" fill="none" stroke="#ef4444" strokeWidth="0.4" />
+                            <rect x="48" y="60" width="4" height="4" fill="none" stroke="#ef4444" strokeWidth="0.4" />
+                          </svg>
+                        )}
+
+                        {/* Clickable Hotspot Circles matching coordinates of anatomy items */}
+                        {selectedAnatomyEquipment === 'microscope' && [
+                          { id: 'eyepiece', x: 50, y: 7, label: '1' },
+                          { id: 'objective_lens', x: 50, y: 38, label: '2' },
+                          { id: 'stage', x: 50, y: 52, label: '3' },
+                          { id: 'condenser', x: 50, y: 61, label: '4' },
+                          { id: 'coarse_focus', x: 28, y: 70, label: '5' },
+                          { id: 'fine_focus', x: 33, y: 75, label: '6' },
+                          { id: 'light_source', x: 50, y: 83, label: '7' }
+                        ].map(hot => (
+                          <button
+                            key={hot.id}
+                            onClick={() => {
+                              setSelectedAnatomyPart(hot.id);
+                              addXp(2);
+                            }}
+                            className={`absolute w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black border-2 transition-all cursor-pointer ${
+                              selectedAnatomyPart === hot.id
+                                ? 'bg-blue-600 border-white text-white scale-110 shadow-lg shadow-blue-500/30'
+                                : 'bg-white border-blue-500 text-blue-600 hover:bg-blue-50 dark:bg-slate-800'
+                            }`}
+                            style={{ left: `${hot.x}%`, top: `${hot.y}%` }}
+                          >
+                            {hot.label}
+                          </button>
+                        ))}
+
+                        {selectedAnatomyEquipment === 'centrifuge' && [
+                          { id: 'rotor', x: 50, y: 54, label: '1' },
+                          { id: 'tube_shield', x: 64, y: 62, label: '2' },
+                          { id: 'speed_control', x: 38, y: 76, label: '3' },
+                          { id: 'timer', x: 62, y: 76, label: '4' },
+                          { id: 'safety_lock', x: 50, y: 38, label: '5' }
+                        ].map(hot => (
+                          <button
+                            key={hot.id}
+                            onClick={() => {
+                              setSelectedAnatomyPart(hot.id);
+                              addXp(2);
+                            }}
+                            className={`absolute w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black border-2 transition-all cursor-pointer ${
+                              selectedAnatomyPart === hot.id
+                                ? 'bg-blue-600 border-white text-white scale-110 shadow-lg shadow-blue-500/30'
+                                : 'bg-white border-blue-500 text-blue-600 hover:bg-blue-50 dark:bg-slate-800'
+                            }`}
+                            style={{ left: `${hot.x}%`, top: `${hot.y}%` }}
+                          >
+                            {hot.label}
+                          </button>
+                        ))}
+
+                        {selectedAnatomyEquipment === 'hemocytometer' && [
+                          { id: 'coverslip', x: 50, y: 20, label: '1' },
+                          { id: 'moat', x: 33, y: 50, label: '2' },
+                          { id: 'central_grid', x: 50, y: 48, label: '3' },
+                          { id: 'loading_groove', x: 50, y: 78, label: '4' }
+                        ].map(hot => (
+                          <button
+                            key={hot.id}
+                            onClick={() => {
+                              setSelectedAnatomyPart(hot.id);
+                              addXp(2);
+                            }}
+                            className={`absolute w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black border-2 transition-all cursor-pointer ${
+                              selectedAnatomyPart === hot.id
+                                ? 'bg-blue-600 border-white text-white scale-110 shadow-lg shadow-blue-500/30'
+                                : 'bg-white border-blue-500 text-blue-600 hover:bg-blue-50 dark:bg-slate-800'
+                            }`}
+                            style={{ left: `${hot.x}%`, top: `${hot.y}%` }}
+                          >
+                            {hot.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Right: Component Inspector Details */}
+                      <div className="md:col-span-6 space-y-4">
+                        <div className="bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/40 rounded-2xl p-4">
+                          <span className="text-[9px] font-bold text-blue-500 uppercase tracking-widest font-mono">
+                            Current Instrument Overview
+                          </span>
+                          <h5 className="font-display font-black text-sm text-slate-800 dark:text-white mt-1">
+                            {selectedAnatomyEquipment === 'microscope' ? 'Compound Light Microscope (Olympus CX21/CX23 class)' :
+                             selectedAnatomyEquipment === 'centrifuge' ? 'Benchtop Clinical Centrifuge (Remi R-8C class)' :
+                             'Improved Neubauer Counting Chamber (Rohem class)'}
+                          </h5>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                            {selectedAnatomyEquipment === 'microscope' ? 'The absolute cornerstone of the Clinical Pathology and Hematology laboratory. Used for manual counts, morphology verification, parasitology, and urine sediment reviews.' :
+                             selectedAnatomyEquipment === 'centrifuge' ? 'Used extensively for specimen pre-analytics. Separates blood into serum/plasma, and concentrates urinary sediments or body fluids through centrifugal force (RCF).' :
+                             'A heavy-duty glass grid chamber used for counting circulating cellular components (WBCs, RBCs, Platelets) in blood, CSF, and synovial fluids.'}
+                          </p>
+                        </div>
+
+                        {/* Anatomy Part details */}
+                        <div className="space-y-3">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+                            Selected component details
+                          </span>
+
+                          {(() => {
+                            const activePart = (
+                              selectedAnatomyEquipment === 'microscope' ? [
+                                { id: 'eyepiece', name: 'Ocular Lens / Eyepiece (10x)', desc: 'The optical lens at the top of the microscope that the observer looks through. Typically magnifies the primary image by an additional 10x multiplier.', clinical: 'Enables double magnification when combined with objective lenses.', tip: 'Clean only in gentle circular swipes using optical lens paper. Regular tissues contain abrasive wood fibers that scratch lens coatings.' },
+                                { id: 'objective_lens', name: 'Objective Lenses (4x, 10x, 40x, 100x)', desc: 'Primary magnification optics mounted on a revolving nosepiece. Objectives are color-coded: 4x (Red), 10x (Yellow), 40x (Blue), and 100x (White Oil Immersion).', clinical: 'Crucial for clinical hematology smears (DLC) and bacteriological examinations.', tip: 'Always ensure Cedarwood oil matches the glass refractive index precisely at 100x. Wipe off oil immediately with absolute alcohol or xylene after use.' },
+                                { id: 'stage', name: 'Mechanical Stage & Spring Clip', desc: 'The sturdy flat platform holding the specimen. Features high-precision transverse and vertical coordinate gears.', clinical: 'Ensures micro-positioning and smooth scanning of clinical smears.', tip: 'Maintain dry. Spilled stains, blood, or oil left on the mechanical tracks can cause rust and slide jams.' },
+                                { id: 'condenser', name: 'Substage Condenser & Iris Diaphragm', desc: 'Optical unit below the stage that concentrates light rays. The iris diaphragm restricts or expands the cone angle of light.', clinical: 'Controls numerical aperture (NA), illumination intensity, and specimen image contrast.', tip: 'For stained smears (DLC, Gram stain), keep the condenser raised to its peak with the diaphragm wide open. For unstained wet mounts, lower it and close the iris.' },
+                                { id: 'coarse_focus', x: 28, y: 70, name: 'Coarse Focus Adjustment Knob', desc: 'The large outer coaxial dial used for broad initial specimen height tuning.', clinical: 'Quickly locates the specimen focal plane under low-power scanning.', tip: 'Never use coarse adjustment while using the 40x or 100x objectives. Doing so easily cracks cover slips and irreparably chips the expensive objective lenses!' },
+                                { id: 'fine_focus', x: 33, y: 75, name: 'Fine Focus Adjustment Knob', desc: 'The small inner coaxial dial used for microscopically subtle height adjustments.', clinical: 'Enables high-power cell detail examinations like nuclear chromatin pattern scoping.', tip: 'Rotate smoothly and sparingly. Avoid cranking if you reach the gear end-stops.' },
+                                { id: 'light_source', x: 50, y: 83, name: 'Halogen/LED Light Source', desc: 'Specially engineered high-intensity sub-stage illuminator with adjustable rheostat speed controls.', clinical: 'Supplies uniform light transmission through the specimen.', tip: 'Turn down the voltage dial before flipping the power switch to protect the filament from blowing.' }
+                              ] : selectedAnatomyEquipment === 'centrifuge' ? [
+                                { id: 'rotor', name: 'Fixed-Angle Spindle Rotor', desc: 'Precision-machined metal rotor head holding tubes at a fixed 45-degree slant relative to the shaft.', clinical: 'Generates up to 3000g of RCF to sediment solid cellular materials.', tip: 'CRITICAL: The rotor must always be symmetrically balanced! Never spin an odd number of tubes without adding a water balance blank opposite.' },
+                                { id: 'tube_shield', name: 'Tube Shields & Rubber Cushions', desc: 'Durable composite sleeves or metal cups placed into rotor slots to house standard vacuum or test tubes safely.', clinical: 'Absorbs mechanical stresses to prevent tube breakage at 4000 RPM.', tip: 'Regularly remove rubber bottom cushions to clean accumulated debris or glass shards from broken tubes.' },
+                                { id: 'speed_control', name: 'Tachometer / RPM Speed Governor', desc: 'Manual rotary potentiometers or digital feedback controllers limiting peak RPM.', clinical: 'Ensures clinical accuracy. E.g., blood coagulation tests require exact RPM for platelet poor plasma.', tip: 'Calibrate speed manually using a non-contact laser optical tachometer every 6 months.' },
+                                { id: 'timer', name: 'Digital Count-Down Timer', desc: 'Automatic timer circuit that cuts motor current after a preset duration.', clinical: 'Secures separation times (standard serum separation is 10 minutes at 3000 RPM).', tip: 'Avoid adjusting the timer dial dynamically while the motor is drawing maximum start-up current.' },
+                                { id: 'safety_lock', name: 'Specimen Lid & Safety Interlock', desc: 'A reinforced locking shield lid containing microswitch safety interrupt solenoids.', clinical: 'Prevents aerosol exposure and physical trauma from high-speed spinning parts.', tip: 'Never manually override or pry open the safety lock. Wait for the spindle to come to a absolute standstill before opening.' }
+                              ] : [
+                                { id: 'coverslip', name: 'Optically Flat Hemocytometer Cover Glass', desc: 'Specialized thick cover glass (0.4mm) with ground edges that rests directly over the counting chamber.', clinical: 'Establishes a precise, non-yielding 0.1 mm chamber depth above grid structures.', tip: 'Do not use standard flimsy coverslips. They sag, modifying the chamber volume and ruining mathematical count accuracy.' },
+                                { id: 'moat', name: 'H-Shaped Moat (Drainage Groove)', desc: 'Deep fluid drainage trenches carved directly into the thick glass slide.', clinical: 'Isolates platforms and absorbs overflow of biological specimens.', tip: 'Ensure the moats remain dry and empty during the count. Liquid spillover alters the surface tension and depth.' },
+                                { id: 'central_grid', name: 'Improved Neubauer Ruling Grid', desc: 'A micro-etched grid system consisting of 9 large squares (1mm x 1mm each). Center square is further divided into 25 medium squares.', clinical: 'Standard chamber for WBC counts (4 corner squares) and RBC/Platelet counts (center square).', tip: 'The standard counting volume under one large corner square is exactly 0.1 cubic millimeter (0.1 uL).' },
+                                { id: 'loading_groove', name: 'V-Notch Specimen Loading Port', desc: 'An angled loading bevel designed to guide pipettes smoothly to the capillary junction.', clinical: 'Allows rapid, air-bubble free fluid introduction under the cover glass.', tip: 'Fill carefully. Touch a micropipette tip to the V-notch and let fluid creep across. Under-filling or over-filling requires cleaning and rebuilding.' }
+                              ]
+                            ).find(p => p.id === selectedAnatomyPart) || { name: 'Select a Part', desc: 'Click any hotspot on the diagram to see its details.', clinical: '', tip: '' };
+
+                            return (
+                              <motion.div
+                                key={selectedAnatomyEquipment + selectedAnatomyPart}
+                                initial={{ opacity: 0, y: 10 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="w-5 h-5 bg-blue-600 text-white font-black text-xs rounded-full flex items-center justify-center">
+                                    ✓
+                                  </span>
+                                  <h6 className="font-display font-black text-xs text-slate-800 dark:text-white">
+                                    {activePart.name}
+                                  </h6>
+                                </div>
+
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
+                                  {activePart.desc}
+                                </p>
+
+                                {activePart.clinical && (
+                                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+                                      Clinical Laboratory Relevance
+                                    </span>
+                                    <p className="text-[10px] text-slate-600 dark:text-slate-300 font-medium mt-1">
+                                      {activePart.clinical}
+                                    </p>
+                                  </div>
+                                )}
+
+                                {activePart.tip && (
+                                  <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl">
+                                    <span className="text-[9px] font-black text-yellow-700 dark:text-yellow-400 uppercase tracking-wider block font-mono">
+                                      Critical DMLT Operating Instruction
+                                    </span>
+                                    <p className="text-[10px] text-yellow-800 dark:text-yellow-300 font-semibold mt-1 leading-snug">
+                                      {activePart.tip}
+                                    </p>
+                                  </div>
+                                )}
+                              </motion.div>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 )}
 

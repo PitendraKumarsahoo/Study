@@ -14,6 +14,7 @@ export interface UserProfile {
   totalXp: number;
   studyGoalMinutes: number;
   studyTimeMinutes: number;
+  studyPoints: number;
   weakSubjects: string[];
   strongSubjects: string[];
   completedChaptersCount: number;

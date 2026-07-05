@@ -14,6 +14,7 @@ import { TestCenterPage } from './pages/TestCenterPage';
 import { StudyToolsPage } from './pages/StudyToolsPage';
 import { PersonalPage } from './pages/PersonalPage';
 import { PracticalLabPage } from './pages/PracticalLabPage';
+import { CommunityForumPage } from './pages/CommunityForumPage';
 import { Bell } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -38,6 +39,7 @@ function AppContent() {
           <StudyToolsPage key="studytools" />
           <PersonalPage key="personal" />
           <PracticalLabPage key="practicallab" />
+          <CommunityForumPage key="communityforum" />
         </AnimatePresence>
       </main>
 

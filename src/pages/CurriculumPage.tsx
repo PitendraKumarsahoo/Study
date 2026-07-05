@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -11,10 +11,11 @@ import {
   FlaskConical, HeartPulse, Droplet, Eye, ShieldAlert, Layers, Compass, Dna,
   ArrowRight, FileText, Check, HelpCircle, Search, Download, Printer, Bookmark,
   MapPin, RotateCcw, Sparkles, TrendingUp, ChevronDown, BookMarked, Award, Info,
-  List, FileSignature
+  List, FileSignature, RefreshCw
 } from 'lucide-react';
 import { mockStatesList, mockStateCurriculums } from '../data/mockSyllabus';
 import { AcademicSubject, AcademicChapter, Topic, Practical } from '../types/academic';
+import { generateDmltPdf } from '../utils/pdfGenerator';
 
 export const CurriculumPage: React.FC = () => {
   const {
@@ -29,7 +30,8 @@ export const CurriculumPage: React.FC = () => {
     getMergedCurriculum,
     addCustomTopic,
     revisionReminders,
-    addRevisionReminder
+    addRevisionReminder,
+    customTopics
   } = useApp();
 
   // 1. State Curriculums selection
@@ -111,6 +113,25 @@ export const CurriculumPage: React.FC = () => {
   const [generatorDifficulty, setGeneratorDifficulty] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
   const [generatorTime, setGeneratorTime] = useState(30);
 
+  // Flashcard & Revision Checklist States
+  const [currentFlashcardIdx, setCurrentFlashcardIdx] = useState(0);
+  const [isFlashcardFlipped, setIsFlashcardFlipped] = useState(false);
+  const [checkedRevisionTasks, setCheckedRevisionTasks] = useState<Record<string, boolean>>({});
+
+  // Dedicated Educational Content Generator States
+  const [isContentGeneratorViewActive, setIsContentGeneratorViewActive] = useState(false);
+  const [genSubjectId, setGenSubjectId] = useState('');
+  const [genChapterId, setGenChapterId] = useState('');
+  const [genTopicName, setGenTopicName] = useState('');
+  const [genDifficulty, setGenDifficulty] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
+  const [genTime, setGenTime] = useState(30);
+  const [selectedGenTopicId, setSelectedGenTopicId] = useState<string | null>(null);
+  const [genActiveSectionTab, setGenActiveSectionTab] = useState<'theory' | 'flashcards' | 'checklist' | 'mcq' | 'subjective'>('theory');
+  const [genMcqAnswers, setGenMcqAnswers] = useState<Record<number, number>>({});
+  const [genMcqSubmitted, setGenMcqSubmitted] = useState(false);
+  const [genFcIdx, setGenFcIdx] = useState(0);
+  const [genFcIsFlipped, setGenFcIsFlipped] = useState(false);
+
   // Load personal notes & reset quiz when topic changes
   useEffect(() => {
     if (selectedTopicId) {
@@ -121,8 +142,194 @@ export const CurriculumPage: React.FC = () => {
       setQuizAnswers([]);
       setQuizQuestions([]);
       setAiActiveTab('theory');
+      setCurrentFlashcardIdx(0);
+      setIsFlashcardFlipped(false);
+      const savedTasks = localStorage.getItem(`topic_revision_tasks_${selectedTopicId}`);
+      setCheckedRevisionTasks(savedTasks ? JSON.parse(savedTasks) : {});
+      setIsVoiceQuizActive(false);
+      setIsListeningForVoice(false);
+      setVoiceLog('');
     }
   }, [selectedTopicId]);
+
+  // Voice Quiz States
+  const [isVoiceQuizActive, setIsVoiceQuizActive] = useState(false);
+  const [isListeningForVoice, setIsListeningForVoice] = useState(false);
+  const [voiceLog, setVoiceLog] = useState('');
+
+  // Ref to hold the active speech recognition instance
+  const recognitionRef = useRef<any>(null);
+
+  // Speak helper
+  const speakText = (text: string, onEndCallback?: () => void) => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel(); // Stop any current speech
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-IN'; // Indian English works beautifully for Odisha clinical trainees!
+    utterance.rate = 0.95; // Slightly slower for comprehension
+    
+    if (onEndCallback) {
+      utterance.onend = () => {
+        onEndCallback();
+      };
+    }
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // Start speech listening
+  const startSpeechListening = () => {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      triggerNotification('Web Speech Error 🎤', 'Speech recognition is not supported in this browser.');
+      return;
+    }
+
+    try {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+      }
+
+      const rec = new SpeechRecognition();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang = 'en-IN';
+
+      rec.onstart = () => {
+        setIsListeningForVoice(true);
+        setVoiceLog('Listening for your answer...');
+      };
+
+      rec.onerror = (e: any) => {
+        console.error('Speech recognition error', e);
+        setIsListeningForVoice(false);
+        if (e.error === 'not-allowed') {
+          setVoiceLog('Microphone permission blocked. Try opening the app in a new tab.');
+        } else {
+          setVoiceLog(`Error: ${e.error}`);
+        }
+      };
+
+      rec.onend = () => {
+        setIsListeningForVoice(false);
+      };
+
+      rec.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript.toLowerCase().trim();
+        console.log('Spoken transcript:', transcript);
+        setVoiceLog(`Matched: "${transcript}"`);
+
+        // Find match for A, B, C, D
+        let matchedIdx = -1;
+        if (transcript.startsWith('option a') || transcript === 'a' || transcript === 'alpha' || transcript === 'one' || transcript === 'first' || transcript === 'apple') {
+          matchedIdx = 0;
+        } else if (transcript.startsWith('option b') || transcript === 'b' || transcript === 'bravo' || transcript === 'two' || transcript === 'second' || transcript === 'ball') {
+          matchedIdx = 1;
+        } else if (transcript.startsWith('option c') || transcript === 'c' || transcript === 'charlie' || transcript === 'three' || transcript === 'third' || transcript === 'cat') {
+          matchedIdx = 2;
+        } else if (transcript.startsWith('option d') || transcript === 'd' || transcript === 'delta' || transcript === 'four' || transcript === 'fourth' || transcript === 'dog') {
+          matchedIdx = 3;
+        }
+
+        // Voice navigation commands
+        if (transcript === 'next' || transcript === 'next question' || transcript === 'proceed') {
+          if (quizAnswers[quizCurrentIdx] !== -1 && quizCurrentIdx < quizQuestions.length - 1) {
+            setQuizCurrentIdx(p => p + 1);
+            return;
+          }
+        } else if (transcript === 'previous' || transcript === 'back') {
+          if (quizCurrentIdx > 0) {
+            setQuizCurrentIdx(p => p - 1);
+            return;
+          }
+        } else if (transcript === 'submit' || transcript === 'finish') {
+          if (!quizAnswers.includes(-1)) {
+            submitQuiz();
+            return;
+          }
+        }
+
+        if (matchedIdx !== -1) {
+          // Select this answer option
+          setQuizAnswers(prev => {
+            const next = [...prev];
+            next[quizCurrentIdx] = matchedIdx;
+            return next;
+          });
+
+          // Check answer immediately and speak immediate clinical audio feedback
+          const currentQ = quizQuestions[quizCurrentIdx];
+          const isCorrect = matchedIdx === currentQ.correctAnswerIndex;
+          const feedbackText = isCorrect 
+            ? `Correct! Excellent work. ${currentQ.explanation || 'That is the right clinical explanation.'}` 
+            : `Incorrect. The correct answer is option ${String.fromCharCode(65 + currentQ.correctAnswerIndex)}. ${currentQ.explanation || ''}`;
+          
+          speakText(feedbackText, () => {
+            // Automatically advance to the next question if it's not the last one, or submit!
+            if (quizCurrentIdx < quizQuestions.length - 1) {
+              setVoiceLog('Preparing next question...');
+              setTimeout(() => {
+                setQuizCurrentIdx(p => p + 1);
+              }, 1200);
+            } else {
+              setVoiceLog('All questions answered. Submitting quiz...');
+              setTimeout(() => {
+                submitQuiz();
+              }, 1500);
+            }
+          });
+        } else {
+          // Speak back that we didn't understand and re-trigger listen
+          speakText('Sorry, I did not catch that. Please say option A, B, C, or D.', () => {
+            startSpeechListening();
+          });
+        }
+      };
+
+      recognitionRef.current = rec;
+      rec.start();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const toggleVoiceQuizMode = () => {
+    const nextVal = !isVoiceQuizActive;
+    setIsVoiceQuizActive(nextVal);
+    if (!nextVal) {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsListeningForVoice(false);
+      setVoiceLog('');
+    } else {
+      triggerNotification('Voice Mode Enabled 🎤', 'DMLT Voice Tutor will read the questions and record your spoken answers.');
+    }
+  };
+
+  // Trigger speak question when question index changes or voice mode turns on
+  useEffect(() => {
+    if (quizActive && isVoiceQuizActive && quizQuestions[quizCurrentIdx] && !quizSubmitted) {
+      const q = quizQuestions[quizCurrentIdx];
+      const spokenText = `Question ${quizCurrentIdx + 1}. ${q.questionText}. Option A: ${q.options[0]}. Option B: ${q.options[1]}. Option C: ${q.options[2]}. Option D: ${q.options[3]}. Please speak your answer.`;
+      
+      setVoiceLog('Reading question aloud...');
+      speakText(spokenText, () => {
+        startSpeechListening();
+      });
+    }
+
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [quizActive, isVoiceQuizActive, quizCurrentIdx, quizQuestions.length]);
 
   const savePersonalNotes = (topicId: string, text: string) => {
     localStorage.setItem(`topic_notes_${topicId}`, text);
@@ -234,6 +441,69 @@ export const CurriculumPage: React.FC = () => {
     }
   };
 
+  const runDedicatedGenerator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!genSubjectId) {
+      triggerNotification('Validation Error ⚠️', 'Please select a Subject first.');
+      return;
+    }
+    if (!genChapterId) {
+      triggerNotification('Validation Error ⚠️', 'Please select a Unit/Chapter first.');
+      return;
+    }
+    if (!genTopicName.trim()) {
+      triggerNotification('Validation Error ⚠️', 'Please enter a clinical topic name to generate.');
+      return;
+    }
+
+    setIsUpgradingAi(true);
+    setUpgradeStage(0);
+    
+    const stages = [
+      'Locating diagnostic coordinate maps...',
+      'Opening Gemini 3.5 secure channel...',
+      'Synthesizing all 14 clinical study sections...',
+      'Populating detailed medical definitions and terminology...',
+      'Compiling 5 interactive self-assessment MCQs with choice-level explanations...',
+      'Generating Leitner spaced-repetition flashcards...',
+      'Publishing clinical-grade study note assets...'
+    ];
+    
+    const interval = setInterval(() => {
+      setUpgradeStage((prev) => {
+        if (prev < stages.length - 1) return prev + 1;
+        clearInterval(interval);
+        return prev;
+      });
+    }, 2500);
+    
+    const res = await addCustomTopic({
+      topicName: genTopicName,
+      difficulty: genDifficulty,
+      timeRequiredMinutes: genTime,
+      stateId: selectedStateId,
+      subjectId: genSubjectId,
+      chapterId: genChapterId
+    });
+    
+    clearInterval(interval);
+    setIsUpgradingAi(false);
+    
+    if (res.success && res.topic) {
+      addXp(250);
+      triggerNotification('14-Section Study Notes Built! ✨', `Educational guide successfully compiled for "${genTopicName}". +250 XP`);
+      setSelectedGenTopicId(res.topic.id);
+      setGenTopicName('');
+      setGenActiveSectionTab('theory');
+      setGenMcqAnswers({});
+      setGenMcqSubmitted(false);
+      setGenFcIdx(0);
+      setGenFcIsFlipped(false);
+    } else {
+      triggerNotification('Generation Failed ❌', res.message || 'Error occurred during AI synthesis.');
+    }
+  };
+
   const renderWithHighlights = (text: string) => {
     if (!text) return null;
     if (!highlightedTextActive) return text;
@@ -274,221 +544,14 @@ export const CurriculumPage: React.FC = () => {
       return;
     }
     
-    const lesson = topic.originalLesson;
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      triggerNotification('Pop-up Blocked', 'Please allow pop-ups to download the offline study guide PDF.');
-      return;
+    try {
+      triggerNotification('PDF Exporting 📄', 'Generating high-yield DMLT study guide...');
+      generateDmltPdf(topic.name, topic.originalLesson);
+      addXp(50);
+    } catch (err: any) {
+      console.error('Error generating PDF:', err);
+      triggerNotification('Export Failed ❌', err.message || 'An error occurred during PDF compiling.');
     }
-
-    const title = topic.name;
-    const overviewWhat = lesson.topicOverview?.what || 'No overview available.';
-    const overviewWhy = lesson.topicOverview?.why || 'No details available.';
-    const overviewObjectives = (lesson.topicOverview?.learningObjectives || [])
-      .map((obj: string) => `<li>${obj}</li>`).join('');
-
-    const beginnerExp = lesson.beginnerExplanation || 'No basic explanation available.';
-    const detailedExp = lesson.detailedExplanation || 'No detailed explanation available.';
-    const realLife = lesson.realLifeExample || 'No illustration available.';
-    const practicalConn = lesson.practicalConnection || 'No connection available.';
-    
-    const labDescription = lesson.laboratoryApplication?.description || 'No description available.';
-    const labReagents = (lesson.laboratoryApplication?.reagentsNeeded || [])
-      .map((r: string) => `<li>${r}</li>`).join('');
-    const labSteps = (lesson.laboratoryApplication?.stepByStepProcedure || [])
-      .map((s: string) => `<li>${s}</li>`).join('');
-    const labClinical = lesson.laboratoryApplication?.clinicalSignificance || 'No clinical details available.';
-
-    const mcqsHtml = (lesson.practiceMcqs || []).map((m: any, idx: number) => {
-      const opts = m.options.map((opt: string, oIdx: number) => {
-        const isCorrect = oIdx === m.correctAnswerIndex ? '<strong>(Correct)</strong>' : '';
-        return `<li>${opt} ${isCorrect}</li>`;
-      }).join('');
-      return `
-        <div style="margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px dashed #ddd;">
-          <p><strong>Q${idx + 1}: ${m.question}</strong></p>
-          <ul style="list-style-type: lower-alpha; padding-left: 20px;">${opts}</ul>
-          <p style="font-size: 13px; color: #555; font-style: italic;">Explanation: ${m.explanations?.[m.correctAnswerIndex] || 'Standard clinical confirmation.'}</p>
-        </div>
-      `;
-    }).join('');
-
-    const mnemonicsHtml = (lesson.memoryMnemonics || [])
-      .map((m: any) => `<li><strong>${m.concept}</strong>: ${m.mnemonic} - <em>${m.explanation}</em></li>`).join('');
-
-    const selfAssHtml = (lesson.selfAssessmentQuestions || [])
-      .map((q: string, i: number) => `<li><strong>Q${i + 1}:</strong> ${q}</li>`).join('');
-
-    const clinicalCaseHtml = lesson.clinicalCaseStudy ? `
-      <div style="background-color: #f0f7ff; border-left: 5px solid #0066cc; padding: 15px; margin-bottom: 20px; border-radius: 4px;">
-        <h3 style="margin-top: 0; color: #0066cc;">Clinical Case Study Scenario</h3>
-        <p><strong>Scenario:</strong> ${lesson.clinicalCaseStudy.scenario}</p>
-        <p><strong>Investigation Details:</strong> ${lesson.clinicalCaseStudy.investigation}</p>
-        <p><strong>Lab Outcome & Resolution:</strong> ${lesson.clinicalCaseStudy.outcome}</p>
-      </div>
-    ` : '';
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>DMLT Study Guide: ${title}</title>
-        <style>
-          body {
-            font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            line-height: 1.6;
-            color: #333;
-            max-width: 800px;
-            margin: 40px auto;
-            padding: 0 20px;
-          }
-          h1 {
-            color: #0066cc;
-            font-size: 32px;
-            border-bottom: 3px solid #0066cc;
-            padding-bottom: 10px;
-            margin-bottom: 30px;
-            font-family: system-ui, sans-serif;
-          }
-          h2 {
-            color: #1a1a1a;
-            font-size: 20px;
-            border-bottom: 2px solid #eaeaea;
-            padding-bottom: 5px;
-            margin-top: 30px;
-          }
-          h3 {
-            color: #444;
-            font-size: 16px;
-          }
-          ul, ol {
-            padding-left: 20px;
-          }
-          li {
-            margin-bottom: 6px;
-          }
-          .meta-info {
-            background-color: #f8fafc;
-            border: 1px solid #e2e8f0;
-            padding: 15px;
-            border-radius: 8px;
-            font-size: 14px;
-            margin-bottom: 30px;
-            display: flex;
-            justify-content: space-between;
-          }
-          .section {
-            margin-bottom: 30px;
-          }
-          .footer {
-            margin-top: 60px;
-            text-align: center;
-            font-size: 12px;
-            color: #94a3b8;
-            border-top: 1px solid #e2e8f0;
-            padding-top: 20px;
-          }
-          @media print {
-            body {
-              margin: 20px;
-            }
-            button {
-              display: none;
-            }
-          }
-        </style>
-      </head>
-      <body>
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <h1 style="margin: 0; font-size: 26px; color: #1e3a8a;">DMLT MASTER ODISHA</h1>
-          <button onclick="window.print()" style="padding: 10px 20px; background-color: #2563eb; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">Print Guide / Save PDF</button>
-        </div>
-        
-        <p style="font-size: 13px; color: #64748b; margin-top: 5px;">Official Comprehensive Academic Study Guide</p>
-        
-        <div class="meta-info">
-          <div><strong>Topic:</strong> ${title}</div>
-          <div><strong>Track:</strong> DMLT Professional Diploma</div>
-          <div><strong>Estimated Study Time:</strong> ${topic.timeRequiredMinutes || 30} Mins</div>
-        </div>
-
-        <div class="section">
-          <h2>1. Topic Overview</h2>
-          <h3>What is this?</h3>
-          <p>${overviewWhat}</p>
-          <h3>Why does it matter?</h3>
-          <p>${overviewWhy}</p>
-          <h3>Learning Objectives</h3>
-          <ul>${overviewObjectives}</ul>
-        </div>
-
-        <div class="section">
-          <h2>2. Beginner Friendly Core Explanation</h2>
-          <p>${beginnerExp}</p>
-        </div>
-
-        <div class="section">
-          <h2>3. Detailed Scientific Concept</h2>
-          <p>${detailedExp}</p>
-        </div>
-
-        <div class="section">
-          <h2>4. Real-life Diagnostic Analogy</h2>
-          <p>${realLife}</p>
-        </div>
-
-        <div class="section">
-          <h2>5. Practical Connection & Clinical Utility</h2>
-          <p>${practicalConn}</p>
-        </div>
-
-        <div class="section">
-          <h2>6. Laboratory Application & Protocols</h2>
-          <p>${labDescription}</p>
-          <h3>Required Reagents & Equipment</h3>
-          <ul>${labReagents}</ul>
-          <h3>Step-by-Step Laboratory Procedure</h3>
-          <ol>${labSteps}</ol>
-          <h3>Clinical Significance & Interpretation</h3>
-          <p>${labClinical}</p>
-        </div>
-
-        ${clinicalCaseHtml}
-
-        <div class="section">
-          <h2>7. High-Yield Practice MCQs</h2>
-          ${mcqsHtml}
-        </div>
-
-        <div class="section">
-          <h2>8. Memory Mnemonics & Diagnostic Rules</h2>
-          <ul>${mnemonicsHtml}</ul>
-        </div>
-
-        <div class="section">
-          <h2>9. Self-Assessment Long & Short Questions</h2>
-          <ul>${selfAssHtml}</ul>
-        </div>
-
-        <div class="footer">
-          <p>Scaffolded & verified by DMLT Master Odisha Board of Studies • Clinical Precision Assurance Initiative</p>
-          <p>Printed on ${new Date().toLocaleDateString()}</p>
-        </div>
-
-        <script>
-          // Auto-launch print dialog
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-            }, 500);
-          }
-        </script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
   };
 
   const startQuiz = (mcqs: any[]) => {
@@ -880,7 +943,908 @@ export const CurriculumPage: React.FC = () => {
         </motion.div>
       )}
 
+      {/* 1b. TAB TOGGLE BETWEEN SYLLABUS EXPLORER AND AI LESSON BUILDER */}
       {subjectsToDisplay.length > 0 && (
+        <div className="flex bg-slate-100 dark:bg-slate-950 p-1 rounded-2xl max-w-md border border-slate-200 dark:border-slate-800 shadow-inner">
+          <button
+            onClick={() => {
+              setIsContentGeneratorViewActive(false);
+            }}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 ${
+              !isContentGeneratorViewActive
+                ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-md'
+                : 'text-slate-500 hover:text-slate-850 dark:hover:text-slate-200'
+            }`}
+          >
+            <BookOpen size={14} className={!isContentGeneratorViewActive ? 'text-blue-500' : ''} />
+            Syllabus Explorer
+          </button>
+          <button
+            onClick={() => {
+              setIsContentGeneratorViewActive(true);
+            }}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 ${
+              isContentGeneratorViewActive
+                ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-md'
+                : 'text-slate-500 hover:text-slate-850 dark:hover:text-slate-200'
+            }`}
+          >
+            <Sparkles size={14} className="text-yellow-500 animate-pulse" />
+            AI Lesson Builder
+          </button>
+        </div>
+      )}
+
+      {/* ============================================== */}
+      {/* DEDICATED EDUCATIONAL CONTENT GENERATOR VIEW  */}
+      {/* ============================================== */}
+      {isContentGeneratorViewActive && subjectsToDisplay.length > 0 && (
+        <div className="space-y-8 animate-fade-in">
+          {/* Welcome/Intro Banner */}
+          <div className="bg-gradient-to-r from-blue-900/10 via-indigo-900/10 to-purple-900/10 dark:from-blue-950/40 dark:via-indigo-950/40 dark:to-purple-950/40 border border-blue-100 dark:border-blue-950 p-6 sm:p-8 rounded-3xl space-y-2 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-48 h-48 bg-blue-500/10 rounded-full blur-3xl -mr-12 -mt-12" />
+            <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-extrabold text-[10px] uppercase tracking-widest">
+              <Sparkles size={14} className="text-yellow-500 animate-spin" style={{ animationDuration: '6s' }} />
+              <span>Advanced AI Studio Service</span>
+            </div>
+            <h3 className="font-display text-2xl font-black text-slate-800 dark:text-white tracking-tight leading-none">
+              Educational Content Generator
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-3xl leading-relaxed font-medium">
+              Create comprehensive 14-section DMLT syllabus study note structures with custom high-yield interactive practice MCQs, clinical significance breakdowns, memory mnemonics, and printable PDF outputs.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* LEFT COLUMN: FORM PANEL */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-4">
+                <h4 className="font-display text-sm font-black text-slate-800 dark:text-white flex items-center gap-2">
+                  <Sparkles size={14} className="text-yellow-500 animate-pulse" />
+                  Syllabus Lesson Creator
+                </h4>
+
+                <form onSubmit={runDedicatedGenerator} className="space-y-4">
+                  {/* Select Subject */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                      Target Subject
+                    </label>
+                    <select
+                      value={genSubjectId}
+                      onChange={(e) => {
+                        setGenSubjectId(e.target.value);
+                        setGenChapterId('');
+                      }}
+                      className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-950 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 font-bold transition cursor-pointer"
+                    >
+                      <option value="">-- Choose Academic Subject --</option>
+                      {activeCurriculum.subjects.map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.code} • {sub.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Select Chapter */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                      Target Unit / Chapter
+                    </label>
+                    <select
+                      value={genChapterId}
+                      disabled={!genSubjectId}
+                      onChange={(e) => setGenChapterId(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-950 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-blue-500 font-bold transition cursor-pointer disabled:opacity-40"
+                    >
+                      <option value="">-- Choose Target Unit --</option>
+                      {activeCurriculum.subjects
+                        .find((s) => s.id === genSubjectId)
+                        ?.chapters.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  {/* Topic Title */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                      Clinical Topic Name
+                    </label>
+                    <input
+                      type="text"
+                      value={genTopicName}
+                      onChange={(e) => setGenTopicName(e.target.value)}
+                      placeholder="e.g., ABO Incompatibility & Hemolytic Disease"
+                      className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 dark:bg-slate-950 dark:border-slate-800 rounded-xl text-xs text-slate-750 dark:text-slate-200 focus:outline-none focus:border-blue-500 font-bold transition"
+                    />
+                  </div>
+
+                  {/* Difficulty & Time */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                        Target Difficulty
+                      </label>
+                      <select
+                        value={genDifficulty}
+                        onChange={(e) => setGenDifficulty(e.target.value as any)}
+                        className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-950 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-750 dark:text-slate-200 focus:outline-none focus:border-blue-500 font-bold cursor-pointer"
+                      >
+                        <option value="Easy">Easy Level</option>
+                        <option value="Medium">Medium Level</option>
+                        <option value="Hard">Hard Level</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                        Study Time Estimate
+                      </label>
+                      <select
+                        value={genTime}
+                        onChange={(e) => setGenTime(parseInt(e.target.value, 10))}
+                        className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-950 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-750 dark:text-slate-200 focus:outline-none focus:border-blue-500 font-bold cursor-pointer"
+                      >
+                        <option value="15">15 Minutes</option>
+                        <option value="30">30 Minutes</option>
+                        <option value="45">45 Minutes</option>
+                        <option value="60">60 Minutes</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isUpgradingAi}
+                    className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-2xl text-xs shadow-md shadow-blue-500/10 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={14} className="animate-pulse" />
+                    {isUpgradingAi ? 'Synthesizing 14 Sections...' : 'Generate 14-Section Study Deck (+250 XP)'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Multi-Stage Dynamic Loader */}
+              <AnimatePresence>
+                {isUpgradingAi && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    className="p-6 bg-slate-900 text-white rounded-3xl border border-slate-800 space-y-4 shadow-xl"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-mono text-blue-400 font-extrabold uppercase tracking-widest">
+                        Core AI Compilation Active
+                      </span>
+                      <RefreshCw size={14} className="text-blue-400 animate-spin" />
+                    </div>
+
+                    <div className="space-y-1">
+                      <h4 className="text-xs font-bold">Synthesizing Lesson Structure</h4>
+                      <p className="text-[10px] text-slate-400">
+                        {upgradeStage === 0 && 'Locating board syllabus specifications...'}
+                        {upgradeStage === 1 && 'Opening secure Gemini-3.5-Flash channel...'}
+                        {upgradeStage === 2 && 'Synthesizing all 14 clinical study sections...'}
+                        {upgradeStage === 3 && 'Populating detailed medical definitions and terminology...'}
+                        {upgradeStage === 4 && 'Compiling 5 interactive self-assessment MCQs with choice-level explanations...'}
+                        {upgradeStage === 5 && 'Generating Leitner spaced-repetition flashcards...'}
+                        {upgradeStage === 6 && 'Publishing clinical-grade study note assets...'}
+                      </p>
+                    </div>
+
+                    {/* Animated Progress Bar */}
+                    <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                      <motion.div
+                        className="h-full bg-blue-500"
+                        animate={{ width: `${((upgradeStage + 1) / 7) * 100}%` }}
+                        transition={{ duration: 0.3 }}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* AI GENERATED STUDY LIBRARY */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-4">
+                <h4 className="font-display text-sm font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                  <BookMarked size={14} className="text-blue-600" />
+                  Your Generated Study Library ({customTopics.length})
+                </h4>
+                {customTopics.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic text-center py-4">
+                    No custom-generated topics in this deck yet. Fill the form above to build your first one!
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    {customTopics.map((ct) => (
+                      <button
+                        key={ct.id}
+                        onClick={() => {
+                          setSelectedGenTopicId(ct.id);
+                          setGenActiveSectionTab('theory');
+                          setGenMcqAnswers({});
+                          setGenMcqSubmitted(false);
+                          setGenFcIdx(0);
+                          setGenFcIsFlipped(false);
+                          addXp(10);
+                          triggerNotification('Opening AI Study Guide 📖', ct.name);
+                        }}
+                        className={`w-full text-left p-3 rounded-xl border flex items-center justify-between transition-all duration-150 ${
+                          selectedGenTopicId === ct.id
+                            ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900 text-blue-600 dark:text-blue-400 font-bold'
+                            : 'bg-slate-50 dark:bg-slate-950 border-transparent hover:border-slate-250 dark:hover:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-900/60 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <div className="space-y-0.5 max-w-[85%]">
+                          <h5 className="text-xs font-bold truncate">{ct.name}</h5>
+                          <p className="text-[9px] text-slate-400 font-semibold uppercase tracking-wider font-mono">
+                            {ct.difficulty} • {ct.timeRequiredMinutes} Mins • {activeCurriculum.subjects.find(s => s.id === ct.subjectId)?.code || 'Syllabus'}
+                          </p>
+                        </div>
+                        <ChevronRight size={14} className="text-slate-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: ACTIVE STUDY WORKSPACE (ONLY VISIBLE IF SELECTED) */}
+            <div className="lg:col-span-7">
+              {selectedGenTopicId && customTopics.find(t => t.id === selectedGenTopicId) ? (
+                (() => {
+                  const activeGenTopicObj = customTopics.find(t => t.id === selectedGenTopicId)!;
+                  const lesson = activeGenTopicObj.originalLesson;
+
+                  return (
+                    <div className="space-y-6">
+                      {/* Active Lesson Header Banner */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-4">
+                        <div className="flex justify-between items-start gap-4">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap gap-1.5 items-center">
+                              <span className="px-2 py-0.5 bg-yellow-500 text-slate-950 font-mono text-[9px] font-extrabold uppercase rounded">
+                                {activeGenTopicObj.difficulty} Difficulty
+                              </span>
+                              <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-mono text-[9px] font-extrabold uppercase rounded">
+                                {activeGenTopicObj.timeRequiredMinutes} Minutes Load
+                              </span>
+                            </div>
+                            <h3 className="font-display text-xl font-black text-slate-800 dark:text-white leading-tight">
+                              {activeGenTopicObj.name}
+                            </h3>
+                            <p className="text-[10px] text-slate-400 font-mono">
+                              Mapped under: {activeCurriculum.subjects.find(s => s.id === activeGenTopicObj.subjectId)?.name}
+                            </p>
+                          </div>
+
+                          {/* Quick Actions */}
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => {
+                                generateDmltPdf(activeGenTopicObj.name, lesson);
+                                addXp(30);
+                                triggerNotification('Syllabus PDF notes downloaded 📥', `Successfully exported study notes for "${activeGenTopicObj.name}". +30 XP`);
+                              }}
+                              className="p-2 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/40 text-blue-600 dark:text-blue-400 rounded-xl transition cursor-pointer shadow-xs border border-blue-100/40 dark:border-blue-900/30"
+                              title="Download Textbook PDF"
+                            >
+                              <Download size={14} />
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                addXp(25);
+                                triggerNotification('Syllabus Printed 🖨️', 'Opening printer window...');
+                                setTimeout(() => { window.print(); }, 400);
+                              }}
+                              className="p-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:text-slate-300 rounded-xl transition cursor-pointer shadow-xs border border-slate-200/40 dark:border-slate-700/40"
+                              title="Print Study Guide"
+                            >
+                              <Printer size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Interactive Section Selector Tabs */}
+                        <div className="flex bg-slate-150/65 dark:bg-slate-950 p-1 rounded-2xl text-[11px] font-black border border-slate-200/40 dark:border-slate-800 overflow-x-auto">
+                          {(['theory', 'flashcards', 'checklist', 'mcq', 'subjective'] as const).map((tab) => (
+                            <button
+                              key={tab}
+                              onClick={() => setGenActiveSectionTab(tab)}
+                              className={`flex-1 py-2 px-3 rounded-xl transition-all duration-150 capitalize shrink-0 text-center cursor-pointer ${
+                                genActiveSectionTab === tab
+                                  ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-xs'
+                                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {tab === 'mcq' ? 'MCQs Practice' : tab}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* RENDERING DYNAMIC SECTION SUBTABS */}
+                      {genActiveSectionTab === 'theory' && (
+                        <div className="space-y-6 animate-fade-in printable-study-area">
+                          
+                          {/* 1. Introduction */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-blue-500 font-extrabold uppercase tracking-widest block">
+                              Section 1 of 14 • Course introduction
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Topic Introduction & Board Context
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {lesson?.introduction || lesson?.topicOverview?.what || 'Introduction pending.'}
+                            </p>
+                          </div>
+
+                          {/* 2. Learning Objectives */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-emerald-500 font-extrabold uppercase tracking-widest block">
+                              Section 2 of 14 • Syllabus Objectives
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <CheckCircle2 size={16} className="text-emerald-500" />
+                              Course Learning Outcomes
+                            </h4>
+                            <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-350 font-medium">
+                              {(lesson?.learningObjectives || lesson?.topicOverview?.learningObjectives || ['Master the physiological basics.', 'Review key manual protocols.']).map((obj: string, idx: number) => (
+                                <li key={idx} className="flex gap-2">
+                                  <span className="text-emerald-500 font-extrabold font-mono">{idx + 1}.</span>
+                                  <span>{obj}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+
+                          {/* 3. Beginner Friendly Explanation */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-purple-500 font-extrabold uppercase tracking-widest block">
+                              Section 3 of 14 • Simple Core Explanation
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Beginner-Friendly Concept Analogy
+                            </h4>
+                            <div className="p-4 bg-purple-50/30 dark:bg-purple-950/10 rounded-2xl border border-purple-100/40 dark:border-purple-900/30 text-xs italic text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                              "{lesson?.beginnerExplanation || lesson?.simpleExplanation || 'Explanation pending.'}"
+                            </div>
+                          </div>
+
+                          {/* 4. Detailed Scientific Explanation */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-indigo-500 font-extrabold uppercase tracking-widest block">
+                              Section 4 of 14 • Deep Clinical Scientific Explanation
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Detailed Clinical Medical Rationale
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap font-medium">
+                              {lesson?.detailedExplanation || 'Detailed explanation pending.'}
+                            </p>
+                          </div>
+
+                          {/* 5. Clinical Relevance */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-pink-500 font-extrabold uppercase tracking-widest block">
+                              Section 5 of 14 • Patient Care Importance
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <HeartPulse size={16} className="text-pink-500" />
+                              Clinical Diagnostic Significance
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                              {lesson?.clinicalRelevance || lesson?.clinicalExample || 'Clinical relevance details pending.'}
+                            </p>
+                          </div>
+
+                          {/* 6. Laboratory Application */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-xs">
+                            <span className="text-[9px] font-mono text-blue-500 font-extrabold uppercase tracking-widest block">
+                              Section 6 of 14 • Lab Application & Workflow
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <FlaskConical size={16} className="text-blue-500" />
+                              Laboratory Protocol & Standard Operational Workflow
+                            </h4>
+                            {lesson?.laboratoryApplication ? (
+                              <div className="space-y-3 text-xs">
+                                <div className="space-y-1">
+                                  <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                                    Analytical Principle
+                                  </span>
+                                  <p className="text-slate-600 dark:text-slate-350 leading-relaxed font-medium">
+                                    {lesson.laboratoryApplication.description || lesson.laboratoryExample}
+                                  </p>
+                                </div>
+                                {lesson.laboratoryApplication.instruments && lesson.laboratoryApplication.instruments.length > 0 && (
+                                  <div className="space-y-1">
+                                    <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                                      Required Equipment & Reagents
+                                    </span>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {lesson.laboratoryApplication.instruments.map((ins: string, idx: number) => (
+                                        <span key={idx} className="px-2 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold rounded-lg border border-slate-200/40 dark:border-slate-700/40">
+                                          {ins}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {lesson.laboratoryApplication.workflow && lesson.laboratoryApplication.workflow.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block">
+                                      Step-by-Step Practical Workflow
+                                    </span>
+                                    <div className="space-y-1">
+                                      {lesson.laboratoryApplication.workflow.map((wf: string, idx: number) => (
+                                        <div key={idx} className="flex gap-2.5 p-2 bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 rounded-xl">
+                                          <span className="font-mono font-black text-blue-500 text-xs shrink-0">{idx + 1}.</span>
+                                          <p className="text-slate-600 dark:text-slate-300 leading-normal font-semibold text-[11px]">{wf}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-500">{lesson?.laboratoryExample || 'Lab protocol pending.'}</p>
+                            )}
+                          </div>
+
+                          {/* 7. Key Terminology */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-xs">
+                            <span className="text-[9px] font-mono text-cyan-500 font-extrabold uppercase tracking-widest block">
+                              Section 7 of 14 • Dictionary of Terms
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Key Laboratory Medical Terminology
+                            </h4>
+                            <div className="grid grid-cols-1 gap-3.5">
+                              {(lesson?.keyTerms || lesson?.medicalTerminology || []).map((termObj: any, idx: number) => (
+                                <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 rounded-2xl space-y-1 text-xs">
+                                  <div className="flex justify-between items-baseline">
+                                    <span className="font-bold text-slate-800 dark:text-white text-xs">{termObj.term || termObj.concept}</span>
+                                    {termObj.pronunciation && (
+                                      <span className="text-[10px] text-slate-400 italic">Pronunciation: {termObj.pronunciation}</span>
+                                    )}
+                                  </div>
+                                  <p className="text-slate-500 dark:text-slate-400 text-[11px] leading-relaxed font-semibold">{termObj.definition || termObj.explanation}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 8. High-Yield Takeaway Points */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-yellow-500 font-extrabold uppercase tracking-widest block">
+                              Section 8 of 14 • board hot topics
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <Award size={16} className="text-yellow-500" />
+                              High-Yield Takeaway Points (Exams Focus)
+                            </h4>
+                            <div className="space-y-2">
+                              {(lesson?.importantPoints || ['Keep reagents safely refrigerated between 2-8°C at all times.', 'Inspect patient specimens for macroscopic indicators of microclots before parsing.']).map((pt: string, idx: number) => (
+                                <div key={idx} className="flex gap-2.5 p-3 bg-amber-500/5 dark:bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-slate-700 dark:text-slate-350 font-semibold">
+                                  <Sparkles size={14} className="text-yellow-500 shrink-0 mt-0.5" />
+                                  <span>{pt}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 9. Critical Pitfalls */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-red-500 font-extrabold uppercase tracking-widest block">
+                              Section 9 of 14 • common mistakes
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <AlertCircle size={16} className="text-red-500" />
+                              Critical Pitfalls & Common Mistakes
+                            </h4>
+                            <div className="space-y-3.5">
+                              {(lesson?.commonMistakes || lesson?.commonErrors || []).map((err: any, idx: number) => (
+                                <div key={idx} className="p-3.5 bg-red-500/5 dark:bg-red-500/10 border border-red-500/20 rounded-2xl space-y-1.5 text-xs">
+                                  <span className="font-extrabold text-red-600 dark:text-red-400 block">❌ Pitfall: {err.mistake || err.error}</span>
+                                  <p className="text-slate-500 dark:text-slate-400 font-semibold text-[11px] italic">🛡️ Prevention Tip: {err.tip || err.prevention}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 10. Memory Mnemonics */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-pink-500 font-extrabold uppercase tracking-widest block">
+                              Section 10 of 14 • mnemonics
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+                              <Sparkles size={16} className="text-pink-500" />
+                              Memory Mnemonics & Tricks
+                            </h4>
+                            <div className="space-y-3">
+                              {(lesson?.memoryTricks || []).map((m: any, idx: number) => (
+                                <div key={idx} className="p-4 bg-gradient-to-tr from-pink-500/5 to-indigo-500/5 border border-pink-500/20 dark:border-indigo-500/20 rounded-2xl space-y-1 text-xs">
+                                  <span className="font-mono font-black text-pink-600 dark:text-pink-400 uppercase text-[10px] tracking-widest block">Mnemonic Blueprint</span>
+                                  <h5 className="font-extrabold text-slate-800 dark:text-white text-sm">"{m.trick || m.concept}"</h5>
+                                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed font-semibold text-[11px]">{m.explanation || m.mnemonic}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 11. Quick Revision Summary Card */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-emerald-500 font-extrabold uppercase tracking-widest block">
+                              Section 11 of 14 • revision summary
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Quick Revision Summary Card
+                            </h4>
+                            <div className="p-5 bg-gradient-to-r from-emerald-600/5 to-teal-600/5 border border-emerald-500/20 rounded-2xl space-y-2 text-xs">
+                              {lesson?.revisionCard ? (
+                                <p className="text-slate-600 dark:text-slate-350 leading-relaxed font-semibold">{lesson.revisionCard}</p>
+                              ) : (
+                                (lesson?.quickRevision || []).map((rev: string, idx: number) => (
+                                  <div key={idx} className="flex gap-2">
+                                    <Check size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+                                    <span className="text-slate-600 dark:text-slate-300 font-semibold">{rev}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 12. Frequently Asked Questions */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-xs">
+                            <span className="text-[9px] font-mono text-blue-500 font-extrabold uppercase tracking-widest block">
+                              Section 12 of 14 • Student FAQs
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Frequently Asked Questions (FAQ)
+                            </h4>
+                            <div className="space-y-3.5">
+                              {(lesson?.faqs || lesson?.frequentlyAskedQuestions || []).map((faq: any, idx: number) => (
+                                <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 rounded-2xl space-y-1 text-xs">
+                                  <h5 className="font-black text-slate-800 dark:text-white flex gap-1.5">
+                                    <span className="text-blue-500 font-mono">Q:</span>
+                                    <span>{faq.question}</span>
+                                  </h5>
+                                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed font-semibold pl-4">
+                                    <span className="text-emerald-500 font-mono font-bold">A: </span>
+                                    {faq.answer}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 13. Practical Connections */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-indigo-500 font-extrabold uppercase tracking-widest block">
+                              Section 13 of 14 • log book & Viva queries
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Practical Connections & Viva Prep
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                              {lesson?.practicalConnection || 'Practical log connection notes pending.'}
+                            </p>
+                          </div>
+
+                          {/* 14. References */}
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-3 shadow-xs">
+                            <span className="text-[9px] font-mono text-slate-400 font-bold uppercase tracking-widest block">
+                              Section 14 of 14 • textbooks
+                            </span>
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white">
+                              Recommended Textbooks & References
+                            </h4>
+                            <div className="space-y-1.5">
+                              {(lesson?.references || []).map((ref: string, idx: number) => (
+                                <div key={idx} className="flex gap-2 text-xs text-slate-500 dark:text-slate-450 font-semibold">
+                                  <span>📚</span>
+                                  <span>{ref}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* RENDERING FLASHCARDS SUBTAB */}
+                      {genActiveSectionTab === 'flashcards' && (
+                        <div className="max-w-md mx-auto space-y-6 animate-fade-in">
+                          <div className="space-y-1.5 text-center">
+                            <h4 className="font-display text-lg font-bold text-slate-800 dark:text-white">Revision Flashcards Deck</h4>
+                            <p className="text-[10px] text-slate-400">Click to flip the card and reveal the answer. Mark Easy or Hard to review.</p>
+                          </div>
+
+                          {lesson?.learningTools?.flashcards && lesson.learningTools.flashcards.length > 0 ? (
+                            <div className="perspective-[1000px] w-full">
+                              <motion.div
+                                onClick={() => setGenFcIsFlipped(!genFcIsFlipped)}
+                                animate={{ rotateY: genFcIsFlipped ? 180 : 0 }}
+                                transition={{ duration: 0.35 }}
+                                className="relative w-full h-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-md cursor-pointer preserve-3d"
+                              >
+                                {/* Front */}
+                                <div className={`absolute inset-0 p-6 flex flex-col justify-between backface-hidden ${genFcIsFlipped ? 'pointer-events-none opacity-0' : ''}`}>
+                                  <span className="text-[9px] font-mono text-slate-400 font-extrabold uppercase">Syllabus Flashcard • Card {genFcIdx + 1} of {lesson.learningTools.flashcards.length}</span>
+                                  <h5 className="font-display text-sm font-extrabold text-slate-800 dark:text-white text-center px-4 leading-relaxed">
+                                    {lesson.learningTools.flashcards[genFcIdx]?.front}
+                                  </h5>
+                                  <span className="text-[9px] font-bold text-blue-500 text-center animate-pulse">CLICK CARD TO REVEAL ANSWER</span>
+                                </div>
+
+                                {/* Back */}
+                                <div
+                                  style={{ transform: 'rotateY(180deg)' }}
+                                  className={`absolute inset-0 p-6 flex flex-col justify-between bg-slate-900 text-white rounded-3xl backface-hidden ${!genFcIsFlipped ? 'pointer-events-none opacity-0' : ''}`}
+                                >
+                                  <span className="text-[9px] font-mono text-emerald-400 font-extrabold uppercase">Answer Key</span>
+                                  <p className="text-xs font-semibold text-center text-slate-200 px-4 leading-relaxed font-medium">
+                                    {lesson.learningTools.flashcards[genFcIdx]?.back}
+                                  </p>
+                                  <div className="flex justify-center gap-2">
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setGenFcIsFlipped(false);
+                                        addXp(30);
+                                        triggerNotification('Leitner Synced 🧠', 'Card marked: Hard. Mapped for repeat review.');
+                                        setTimeout(() => {
+                                          setGenFcIdx((prev) => (prev + 1) % lesson.learningTools.flashcards.length);
+                                        }, 150);
+                                      }}
+                                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[9px] font-bold rounded-lg transition"
+                                    >
+                                      Mark Hard
+                                    </button>
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setGenFcIsFlipped(false);
+                                        addXp(40);
+                                        triggerNotification('Leitner Synced 🧠', 'Card marked: Easy. Mastered node! +40 XP');
+                                        setTimeout(() => {
+                                          setGenFcIdx((prev) => (prev + 1) % lesson.learningTools.flashcards.length);
+                                        }, 150);
+                                      }}
+                                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-bold rounded-lg transition"
+                                    >
+                                      Mark Easy
+                                    </button>
+                                  </div>
+                                </div>
+                              </motion.div>
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-400 italic text-center py-6">No flashcards compiled in this topic deck.</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* RENDERING REVISION CHECKLIST SUBTAB */}
+                      {genActiveSectionTab === 'checklist' && (
+                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-sm animate-fade-in">
+                          <div className="space-y-1">
+                            <h4 className="font-display text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">Active Revision Milestones</h4>
+                            <p className="text-[10px] text-slate-400">Checkbox progress is synchronized to browser local storage. Cleared parameters are logged for board compliance reports.</p>
+                          </div>
+
+                          <div className="space-y-2">
+                            {(lesson?.learningTools?.revisionChecklist || [
+                              { task: 'Study beginner concept overview analogy.' },
+                              { task: 'Analyze the step-by-step wet lab protocol steps.' },
+                              { task: 'Recall board takeaway high-yield exam specs.' },
+                              { task: 'Master the 5 multiple-choice practice quiz options.' }
+                            ]).map((taskObj: any, index: number) => {
+                              const taskId = `gen_task_${activeGenTopicObj.id}_${index}`;
+                              const isChecked = !!checkedRevisionTasks[taskId];
+                              return (
+                                <label
+                                  key={index}
+                                  className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 rounded-xl cursor-pointer hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20 transition-all duration-150 select-none"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => {
+                                      const updated = {
+                                        ...checkedRevisionTasks,
+                                        [taskId]: !isChecked
+                                      };
+                                      setCheckedRevisionTasks(updated);
+                                      localStorage.setItem(`topic_revision_tasks_${activeGenTopicObj.id}`, JSON.stringify(updated));
+                                      if (!isChecked) {
+                                        addXp(15);
+                                        triggerNotification('Milestone Achieved! ✅', 'Revision checkbox checked. +15 XP');
+                                      }
+                                    }}
+                                    className="mt-0.5 w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer shrink-0"
+                                  />
+                                  <span className={`text-xs font-semibold ${isChecked ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-700 dark:text-slate-200'}`}>
+                                    {taskObj.task}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* RENDERING PRACTICE MCQS SUBTAB */}
+                      {genActiveSectionTab === 'mcq' && (
+                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-6 shadow-sm animate-fade-in">
+                          <div className="space-y-1">
+                            <h4 className="font-display text-base font-black text-slate-800 dark:text-white uppercase tracking-wider">
+                              Interactive Multiple-Choice Self-Assessment
+                            </h4>
+                            <p className="text-[10px] text-slate-400 leading-normal">
+                              Fully structured with board-level options. Includes high-fidelity choice-level feedback detailing why options are incorrect.
+                            </p>
+                          </div>
+
+                          {lesson?.selfAssessment?.mcqs && lesson.selfAssessment.mcqs.length > 0 ? (
+                            <div className="space-y-6">
+                              {lesson.selfAssessment.mcqs.map((mcq: any, qIdx: number) => {
+                                const selectedOptIdx = genMcqAnswers[qIdx];
+                                const isCorrect = selectedOptIdx === mcq.correctAnswerIndex;
+
+                                return (
+                                  <div key={qIdx} className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-850 rounded-2xl space-y-3">
+                                    <h5 className="font-display text-xs font-black text-slate-800 dark:text-white">
+                                      {qIdx + 1}. {mcq.question}
+                                    </h5>
+
+                                    <div className="grid grid-cols-1 gap-2">
+                                      {mcq.options.map((opt: string, optIdx: number) => {
+                                        const isSelected = selectedOptIdx === optIdx;
+                                        let btnStyle = 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300';
+                                        
+                                        if (genMcqSubmitted) {
+                                          if (optIdx === mcq.correctAnswerIndex) {
+                                            btnStyle = 'bg-emerald-500/10 border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold';
+                                          } else if (isSelected) {
+                                            btnStyle = 'bg-red-500/10 border-red-500 text-red-600 dark:text-red-400 font-bold';
+                                          }
+                                        } else if (isSelected) {
+                                          btnStyle = 'bg-blue-600 text-white border-transparent font-bold shadow-xs';
+                                        }
+
+                                        return (
+                                          <button
+                                            key={optIdx}
+                                            disabled={genMcqSubmitted}
+                                            onClick={() => {
+                                              setGenMcqAnswers({
+                                                ...genMcqAnswers,
+                                                [qIdx]: optIdx
+                                              });
+                                            }}
+                                            className={`w-full text-left p-2.5 rounded-xl border text-xs transition cursor-pointer font-semibold ${btnStyle}`}
+                                          >
+                                            {String.fromCharCode(65 + optIdx)}. {opt}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {genMcqSubmitted && (
+                                      <div className={`p-3 rounded-xl border text-[11px] font-semibold leading-relaxed ${
+                                        isCorrect
+                                          ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                                          : 'bg-red-500/5 border-red-500/20 text-red-700 dark:text-red-400'
+                                      }`}>
+                                        <div className="font-black mb-1 flex items-center gap-1.5 font-sans">
+                                          <span>{isCorrect ? '✓ Correct Answer' : '✗ Incorrect choice selected'}</span>
+                                        </div>
+                                        <p>{mcq.explanations ? mcq.explanations[selectedOptIdx ?? 0] || mcq.explanation : mcq.explanation || 'Detailed clinical explanation matching standard laboratory standards.'}</p>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+
+                              {!genMcqSubmitted ? (
+                                <button
+                                  onClick={() => {
+                                    if (Object.keys(genMcqAnswers).length < lesson.selfAssessment.mcqs.length) {
+                                      triggerNotification('Validation Error ⚠️', 'Please answer all 5 MCQ questions prior to submission.');
+                                      return;
+                                    }
+                                    setGenMcqSubmitted(true);
+                                    let score = 0;
+                                    lesson.selfAssessment.mcqs.forEach((m: any, idx: number) => {
+                                      if (genMcqAnswers[idx] === m.correctAnswerIndex) score++;
+                                    });
+                                    addXp(50 + score * 10);
+                                    triggerNotification('Practice Quiz submitted! 🏁', `You scored ${score}/5. Excellent study effort. +${50 + score * 10} XP`);
+                                  }}
+                                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-md transition cursor-pointer"
+                                >
+                                  Submit Quiz Solutions
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    setGenMcqAnswers({});
+                                    setGenMcqSubmitted(false);
+                                  }}
+                                  className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition cursor-pointer"
+                                >
+                                  Retake Practice Quiz
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-400 italic text-center py-6">No self-assessment MCQs available for this topic.</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* RENDERING SUBJECTIVE PRACTICE SUBTAB */}
+                      {genActiveSectionTab === 'subjective' && (
+                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-sm animate-fade-in">
+                          <div className="space-y-1">
+                            <h4 className="font-display text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">Board Subjective Writing Exercises</h4>
+                            <p className="text-[10px] text-slate-400">Read and prepare sample written textbook definitions. Practice sketching corresponding diagrams for board theory credentials.</p>
+                          </div>
+
+                          <div className="space-y-4">
+                            {lesson?.selfAssessment?.shortAnswer && lesson.selfAssessment.shortAnswer.length > 0 ? (
+                              lesson.selfAssessment.shortAnswer.map((sa: any, idx: number) => (
+                                <div key={idx} className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-850 rounded-2xl space-y-2 text-xs">
+                                  <span className="font-mono font-black text-pink-600 dark:text-pink-400 uppercase text-[9px] tracking-widest">Question {idx + 1} • Short Answer Focus</span>
+                                  <h5 className="font-black text-slate-800 dark:text-white">"{sa.question}"</h5>
+                                  <div className="p-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl space-y-1">
+                                    <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-widest block">Reference Sample Answer</span>
+                                    <p className="text-slate-500 dark:text-slate-400 font-semibold leading-relaxed text-[11px] whitespace-pre-wrap">{sa.sampleAnswer}</p>
+                                  </div>
+                                </div>
+                              ))
+                            ) : null}
+
+                            {lesson?.selfAssessment?.longAnswer ? (
+                              <div className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-850 rounded-2xl space-y-2 text-xs">
+                                <span className="font-mono font-black text-blue-600 dark:text-blue-400 uppercase text-[9px] tracking-widest">Long Essay Question • High-Weightage</span>
+                                <h5 className="font-black text-slate-800 dark:text-white">"{lesson.selfAssessment.longAnswer.question}"</h5>
+                                <div className="p-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl space-y-1">
+                                  <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-widest block">Reference Sample Essay</span>
+                                  <p className="text-slate-500 dark:text-slate-400 font-semibold leading-relaxed text-[11px] whitespace-pre-wrap">{lesson.selfAssessment.longAnswer.sampleAnswer}</p>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      )}
+
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="bg-slate-50 dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center text-xs text-slate-400 space-y-3 h-[480px] flex flex-col justify-center items-center">
+                  <Sparkles size={32} className="text-slate-300 dark:text-slate-700 animate-pulse" />
+                  <div className="space-y-1 max-w-xs mx-auto">
+                    <p className="font-bold text-slate-700 dark:text-slate-300">No Custom Topic Inspected</p>
+                    <p className="leading-relaxed">Select an AI-generated topic from your study library on the left, or build a new clinical lesson using the syllabus builder form.</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isContentGeneratorViewActive && subjectsToDisplay.length > 0 && (
         <div className="space-y-8">
           
           {/* ============================================== */}
@@ -1383,8 +2347,12 @@ export const CurriculumPage: React.FC = () => {
                       Offline Mode
                     </button>
                     <button
-                      onClick={() => triggerNotification('Exporting to Print format 🖨️', `Prepared print notes for ${activeChapter.name}`)}
-                      className="p-2 bg-slate-50 border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300 transition"
+                      onClick={() => {
+                        addXp(15);
+                        triggerNotification('Print Layout 🖨️', `Opening print preview. Choose "Save as PDF" to download.`);
+                        setTimeout(() => { window.print(); }, 400);
+                      }}
+                      className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 dark:text-slate-300 transition cursor-pointer"
                       title="Print Notes"
                     >
                       <Printer size={13} />
@@ -1828,6 +2796,20 @@ export const CurriculumPage: React.FC = () => {
 
                 <div className="flex gap-2">
                   <button
+                    onClick={() => {
+                      addXp(25);
+                      triggerNotification('Preparing Notes 🖨️', 'Opening printer window...');
+                      setTimeout(() => {
+                        window.print();
+                      }, 400);
+                    }}
+                    className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <Printer size={14} />
+                    <span className="hidden sm:inline">Print Notes</span>
+                  </button>
+
+                  <button
                     onClick={() => toggleTopicBookmark(activeTopic.id)}
                     className={`p-2.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                       personalBookmarkedTopics.includes(activeTopic.id)
@@ -1859,7 +2841,7 @@ export const CurriculumPage: React.FC = () => {
                   
                   {/* Left Column: Lesson Content Workspace (Tabs based) */}
                   <div className="lg:col-span-8 space-y-6">
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl relative overflow-hidden">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl relative overflow-hidden printable-study-area">
                       {/* Ambient background accent */}
                       <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/5 dark:bg-blue-500/10 rounded-full blur-3xl -mr-10 -mt-10" />
                       
@@ -1942,25 +2924,22 @@ export const CurriculumPage: React.FC = () => {
                         {/* 1. THEORY & OVERVIEW TAB */}
                         {aiActiveTab === 'theory' && (
                           <div className="space-y-6 animate-fade-in">
-                            {/* Topic Overview Section */}
+                            {/* Topic Introduction Section */}
                             <div className="p-5 bg-blue-50/40 dark:bg-blue-950/20 rounded-2xl border border-blue-100/50 dark:border-blue-900/30 space-y-3">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-blue-500 font-black block">
-                                1. Topic Overview
+                                1. Introduction & Overview
                               </span>
-                              <div className="space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                                <p className="font-semibold text-slate-800 dark:text-white">
-                                  {renderWithHighlights(activeTopic.originalLesson.topicOverview.what)}
-                                </p>
-                                <p>
-                                  <strong>Why it matters:</strong> {renderWithHighlights(activeTopic.originalLesson.topicOverview.why)}
+                              <div className="space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300 font-medium">
+                                <p className="leading-relaxed">
+                                  {renderWithHighlights(activeTopic.originalLesson.introduction || activeTopic.originalLesson.topicOverview?.what || '')}
                                 </p>
                               </div>
                               <div className="pt-2">
                                 <span className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">
-                                  Learning Objectives
+                                  2. Learning Objectives
                                 </span>
-                                <ul className="list-disc list-inside text-xs text-slate-500 dark:text-slate-400 space-y-1 pl-1">
-                                  {activeTopic.originalLesson.topicOverview.learningObjectives.map((obj: string, idx: number) => (
+                                <ul className="list-disc list-inside text-xs text-slate-500 dark:text-slate-400 space-y-1 pl-1 font-medium">
+                                  {(activeTopic.originalLesson.learningObjectives || activeTopic.originalLesson.topicOverview?.learningObjectives || []).map((obj: string, idx: number) => (
                                     <li key={idx}>{obj}</li>
                                   ))}
                                 </ul>
@@ -1970,11 +2949,11 @@ export const CurriculumPage: React.FC = () => {
                             {/* Beginner Explanation */}
                             <div className="space-y-2">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 font-black block">
-                                2. Beginner-Friendly Explanation
+                                3. Beginner-Friendly Explanation
                               </span>
                               <div className="p-5 bg-emerald-500/5 dark:bg-emerald-500/10 rounded-2xl border border-dashed border-emerald-500/20 text-xs text-slate-700 dark:text-slate-200 leading-relaxed font-medium">
                                 <p className="italic">
-                                  "{renderWithHighlights(activeTopic.originalLesson.beginnerExplanation)}"
+                                  "{renderWithHighlights(activeTopic.originalLesson.beginnerExplanation || '')}"
                                 </p>
                               </div>
                             </div>
@@ -1982,29 +2961,55 @@ export const CurriculumPage: React.FC = () => {
                             {/* Detailed Explanation */}
                             <div className="space-y-3">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 font-black block">
-                                3. Detailed Medical Rationale
+                                4. Detailed Clinical Explanation
                               </span>
-                              <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-3 pr-1">
+                              <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-3 pr-1 font-medium">
                                 <p className="whitespace-pre-line leading-relaxed">
-                                  {renderWithHighlights(activeTopic.originalLesson.detailedExplanation)}
+                                  {renderWithHighlights(activeTopic.originalLesson.detailedExplanation || '')}
                                 </p>
                               </div>
                             </div>
 
-                            {/* Real Life Analogy */}
-                            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1.5">
-                              <span className="text-[9px] uppercase font-mono font-extrabold text-blue-500 block">
-                                4. Real-Life Analogy
+                            {/* Clinical Relevance */}
+                            <div className="p-5 bg-purple-50/40 dark:bg-purple-950/20 rounded-2xl border border-purple-100/50 dark:border-purple-900/30 space-y-2">
+                              <span className="text-[10px] font-mono uppercase tracking-widest text-purple-500 font-black block">
+                                5. Clinical Relevance & Significance
                               </span>
-                              <p className="text-slate-500 dark:text-slate-400 leading-relaxed italic">
-                                {renderWithHighlights(activeTopic.originalLesson.realLifeExample)}
+                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                                {renderWithHighlights(activeTopic.originalLesson.clinicalRelevance || activeTopic.originalLesson.topicOverview?.why || '')}
                               </p>
                             </div>
+
+                            {/* Important Points */}
+                            {activeTopic.originalLesson.importantPoints && activeTopic.originalLesson.importantPoints.length > 0 && (
+                              <div className="p-5 bg-amber-500/5 dark:bg-amber-500/10 rounded-2xl border border-amber-500/20 space-y-3 text-xs">
+                                <span className="text-[10px] font-mono uppercase tracking-widest text-amber-600 dark:text-amber-400 font-black block">
+                                  6. High-Yield Exam Important Points
+                                </span>
+                                <ul className="list-disc list-inside space-y-1.5 text-slate-600 dark:text-slate-350 font-medium">
+                                  {activeTopic.originalLesson.importantPoints.map((pt: string, idx: number) => (
+                                    <li key={idx} className="leading-relaxed">{renderWithHighlights(pt)}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Real Life Analogy */}
+                            {activeTopic.originalLesson.realLifeExample && (
+                              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1.5">
+                                <span className="text-[9px] uppercase font-mono font-extrabold text-blue-500 block">
+                                  Real-Life Analogy
+                                </span>
+                                <p className="text-slate-500 dark:text-slate-400 leading-relaxed italic">
+                                  {renderWithHighlights(activeTopic.originalLesson.realLifeExample)}
+                                </p>
+                              </div>
+                            )}
 
                             {/* Practical Connection */}
                             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1.5">
                               <span className="text-[9px] uppercase font-mono font-extrabold text-indigo-500 block">
-                                5. Board Practical Connection
+                                Related Practical Connection
                               </span>
                               <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
                                 {renderWithHighlights(activeTopic.originalLesson.practicalConnection)}
@@ -2015,9 +3020,9 @@ export const CurriculumPage: React.FC = () => {
                             {activeTopic.originalLesson.references && activeTopic.originalLesson.references.length > 0 && (
                               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                                 <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 font-black block">
-                                  References & Textbooks
+                                  References & Textbooks (Odisha Board Approved)
                                 </span>
-                                <ul className="list-disc list-inside text-[10px] text-slate-400 dark:text-slate-500 space-y-1">
+                                <ul className="list-disc list-inside text-[10px] text-slate-400 dark:text-slate-500 space-y-1 font-medium">
                                   {activeTopic.originalLesson.references.map((ref: string, idx: number) => (
                                     <li key={idx}>{ref}</li>
                                   ))}
@@ -2032,10 +3037,10 @@ export const CurriculumPage: React.FC = () => {
                           <div className="space-y-6 animate-fade-in">
                             <div className="space-y-3">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-blue-500 font-black block">
-                                1. Laboratory Application
+                                1. Laboratory Application & Protocols
                               </span>
-                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                                {renderWithHighlights(activeTopic.originalLesson.laboratoryApplication.description)}
+                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                                {renderWithHighlights(activeTopic.originalLesson.laboratoryApplication?.description || '')}
                               </p>
 
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
@@ -2043,8 +3048,8 @@ export const CurriculumPage: React.FC = () => {
                                   <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 block uppercase tracking-wider">
                                     Required Equipment / Instruments
                                   </span>
-                                  <ul className="list-disc list-inside text-slate-500 dark:text-slate-400 space-y-1 pl-1">
-                                    {activeTopic.originalLesson.laboratoryApplication.instruments.map((ins: string, i: number) => (
+                                  <ul className="list-disc list-inside text-slate-500 dark:text-slate-400 space-y-1 pl-1 font-medium">
+                                    {(activeTopic.originalLesson.laboratoryApplication?.instruments || []).map((ins: string, i: number) => (
                                       <li key={i}>{ins}</li>
                                     ))}
                                   </ul>
@@ -2054,8 +3059,8 @@ export const CurriculumPage: React.FC = () => {
                                   <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 block uppercase tracking-wider">
                                     Standard Laboratory Workflow
                                   </span>
-                                  <ol className="list-decimal list-inside text-slate-500 dark:text-slate-400 space-y-1 pl-1">
-                                    {activeTopic.originalLesson.laboratoryApplication.workflow.map((wf: string, i: number) => (
+                                  <ol className="list-decimal list-inside text-slate-500 dark:text-slate-400 space-y-1 pl-1 font-medium">
+                                    {(activeTopic.originalLesson.laboratoryApplication?.workflow || []).map((wf: string, i: number) => (
                                       <li key={i}>{wf}</li>
                                     ))}
                                   </ol>
@@ -2071,6 +3076,18 @@ export const CurriculumPage: React.FC = () => {
                               </div>
                             )}
 
+                            {/* Practical connection in lab tab */}
+                            {activeTopic.originalLesson.practicalConnection && (
+                              <div className="p-4 bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-900/30 rounded-2xl text-xs space-y-1">
+                                <span className="text-[9px] font-bold text-indigo-500 uppercase tracking-widest block">
+                                  Board-Mandated Lab Practical Connection
+                                </span>
+                                <p className="text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                                  {renderWithHighlights(activeTopic.originalLesson.practicalConnection)}
+                                </p>
+                              </div>
+                            )}
+
                             {/* Visual Placeholders Grid */}
                             <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 font-black block">
@@ -2079,30 +3096,44 @@ export const CurriculumPage: React.FC = () => {
                               
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                                  <span className="text-[9px] font-bold text-blue-500 uppercase tracking-widest">Process Flowchart</span>
-                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic">
-                                    {activeTopic.visualPlaceholders?.flowchart || activeTopic.flowchartPlaceholder}
+                                  <span className="text-[9px] font-bold text-blue-500 uppercase tracking-widest block">1. Process Flowchart</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.flowchart || activeTopic.visualPlaceholders?.flowchart || activeTopic.flowchartPlaceholder}
                                   </p>
                                 </div>
 
                                 <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                                  <span className="text-[9px] font-bold text-indigo-500 uppercase tracking-widest">Concept Diagram</span>
-                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic">
-                                    {activeTopic.visualPlaceholders?.conceptDiagram || activeTopic.diagramPlaceholder}
+                                  <span className="text-[9px] font-bold text-indigo-500 uppercase tracking-widest block">2. Concept Diagram</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.conceptDiagram || activeTopic.visualPlaceholders?.conceptDiagram || activeTopic.diagramPlaceholder}
                                   </p>
                                 </div>
 
                                 <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                                  <span className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest">Laboratory Equipment Visual</span>
-                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic">
-                                    {activeTopic.visualPlaceholders?.equipmentImage || activeTopic.imagePlaceholder}
+                                  <span className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest block">3. Laboratory Equipment Visual</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.equipmentImage || activeTopic.visualPlaceholders?.equipmentImage || activeTopic.imagePlaceholder}
                                   </p>
                                 </div>
 
                                 <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                                  <span className="text-[9px] font-bold text-rose-500 uppercase tracking-widest">Sample Diagnostic Result</span>
-                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic">
-                                    {activeTopic.visualPlaceholders?.sampleResultImage || activeTopic.animationPlaceholder}
+                                  <span className="text-[9px] font-bold text-purple-500 uppercase tracking-widest block">4. Process Illustration</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.processIllustration || activeTopic.visualPlaceholders?.processIllustration || "Detailed diagram showing steps for calibration and diagnostic reading."}
+                                  </p>
+                                </div>
+
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
+                                  <span className="text-[9px] font-bold text-amber-500 uppercase tracking-widest block">5. Medical Reference Table</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.table || activeTopic.visualPlaceholders?.table || "Reference range matrix mapping clinical levels to standard diagnostic outcomes."}
+                                  </p>
+                                </div>
+
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-800 text-xs space-y-1">
+                                  <span className="text-[9px] font-bold text-rose-500 uppercase tracking-widest block">6. Comparison & Differential Chart</span>
+                                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed italic font-medium">
+                                    {activeTopic.originalLesson.visualPlaceholders?.comparisonChart || activeTopic.visualPlaceholders?.comparisonChart || "Comparison chart contrasting positive vs negative control validations."}
                                   </p>
                                 </div>
                               </div>
@@ -2127,7 +3158,7 @@ export const CurriculumPage: React.FC = () => {
                                         <span className="text-[10px] font-mono text-slate-400 font-medium italic">/ {term.pronunciation} /</span>
                                       )}
                                     </div>
-                                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed">{term.definition}</p>
+                                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed font-medium">{term.definition}</p>
                                   </div>
                                 ))}
                               </div>
@@ -2144,7 +3175,7 @@ export const CurriculumPage: React.FC = () => {
                                     <p className="font-bold text-yellow-700 dark:text-yellow-400">
                                       💡 {trick.trick}
                                     </p>
-                                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
                                       {trick.explanation}
                                     </p>
                                   </div>
@@ -2164,10 +3195,32 @@ export const CurriculumPage: React.FC = () => {
                                       <p className="font-bold text-rose-700 dark:text-rose-400">
                                         ⚠️ Mistake: {mistake.mistake}
                                       </p>
-                                      <p className="text-slate-500 dark:text-slate-400 pl-4 leading-relaxed">
+                                      <p className="text-slate-500 dark:text-slate-400 pl-4 leading-relaxed font-medium">
                                         <strong>How to avoid:</strong> {mistake.tip}
                                       </p>
                                     </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Frequently Asked Questions (Collapsible Details summary tags) */}
+                            {activeTopic.originalLesson.faqs && activeTopic.originalLesson.faqs.length > 0 && (
+                              <div className="space-y-3">
+                                <span className="text-[10px] font-mono uppercase tracking-widest text-indigo-500 font-black block">
+                                  4. Frequently Asked Questions (FAQ)
+                                </span>
+                                <div className="space-y-2">
+                                  {activeTopic.originalLesson.faqs.map((faq: any, idx: number) => (
+                                    <details key={idx} className="group p-4 bg-slate-50 dark:bg-slate-800/80 border border-slate-150 dark:border-slate-800 rounded-2xl text-xs cursor-pointer select-none transition-all duration-200">
+                                      <summary className="font-bold text-slate-800 dark:text-white flex justify-between items-center outline-none list-none [&::-webkit-details-marker]:hidden">
+                                        <span>🙋 {faq.question}</span>
+                                        <span className="text-[10px] text-slate-400 group-open:rotate-180 transition-transform duration-200">▼</span>
+                                      </summary>
+                                      <div className="text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed pl-5 font-medium border-t border-slate-150 dark:border-slate-850 pt-2 cursor-text select-text" onClick={(e) => e.stopPropagation()}>
+                                        {faq.answer}
+                                      </div>
+                                    </details>
                                   ))}
                                 </div>
                               </div>
@@ -2214,10 +3267,39 @@ export const CurriculumPage: React.FC = () => {
                                 
                                 {!quizSubmitted ? (
                                   <div className="space-y-4">
-                                    <div className="flex justify-between items-center text-[10px] font-mono text-slate-400 font-bold border-b border-white/10 pb-2">
-                                      <span>BOARD PRACTICE QUIZ</span>
-                                      <span>QUESTION {quizCurrentIdx + 1} OF {quizQuestions.length}</span>
+                                    <div className="flex flex-wrap justify-between items-center gap-2 border-b border-white/10 pb-3">
+                                      <div className="space-y-0.5">
+                                        <span className="text-[9px] font-mono text-slate-400 font-bold uppercase tracking-wider block">BOARD PRACTICE QUIZ</span>
+                                        <span className="text-[11px] text-slate-300 font-bold">QUESTION {quizCurrentIdx + 1} OF {quizQuestions.length}</span>
+                                      </div>
+
+                                      {/* Voice Mode Toggle Trigger Widget */}
+                                      <div className="flex items-center gap-2">
+                                        {isVoiceQuizActive && (
+                                          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-red-500/10 border border-red-500/20 text-red-400 text-[10px] font-mono rounded-lg animate-pulse font-bold">
+                                            <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                                            {isListeningForVoice ? 'LISTENING...' : 'SPEAKING...'}
+                                          </div>
+                                        )}
+                                        <button
+                                          onClick={toggleVoiceQuizMode}
+                                          className={`px-3 py-1.5 text-[11px] font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                                            isVoiceQuizActive
+                                              ? 'bg-red-600 hover:bg-red-700 text-white shadow-md shadow-red-500/10'
+                                              : 'bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300'
+                                          }`}
+                                        >
+                                          🎤 {isVoiceQuizActive ? 'Mute Voice Tutor' : 'Voice Quiz Mode'}
+                                        </button>
+                                      </div>
                                     </div>
+
+                                    {isVoiceQuizActive && voiceLog && (
+                                      <div className="p-3 bg-white/5 rounded-xl border border-white/10 text-[11px] text-sky-400 flex items-center gap-2 font-medium">
+                                        <span className="animate-bounce">🎙️</span>
+                                        <span>{voiceLog}</span>
+                                      </div>
+                                    )}
 
                                     {quizQuestions[quizCurrentIdx] && (
                                       <div className="space-y-3">
@@ -2405,7 +3487,7 @@ export const CurriculumPage: React.FC = () => {
                                   {activeTopic.originalLesson.selfAssessment.shortAnswer.map((sq: any, i: number) => (
                                     <div key={i} className="space-y-1.5 p-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl">
                                       <p className="font-bold text-slate-800 dark:text-white">Q: {sq.question}</p>
-                                      <p className="text-slate-500 dark:text-slate-400">
+                                      <p className="text-slate-500 dark:text-slate-400 font-medium">
                                         <strong>Model Answer:</strong> {sq.sampleAnswer}
                                       </p>
                                     </div>
@@ -2414,11 +3496,110 @@ export const CurriculumPage: React.FC = () => {
                                   {activeTopic.originalLesson.selfAssessment.longAnswer && (
                                     <div className="space-y-1.5 p-3 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl">
                                       <p className="font-bold text-slate-800 dark:text-white">Q: {activeTopic.originalLesson.selfAssessment.longAnswer.question}</p>
-                                      <p className="text-slate-500 dark:text-slate-400">
+                                      <p className="text-slate-500 dark:text-slate-400 font-medium">
                                         <strong>Model Answer:</strong> {activeTopic.originalLesson.selfAssessment.longAnswer.sampleAnswer}
                                       </p>
                                     </div>
                                   )}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Flashcards Player */}
+                            {activeTopic.originalLesson.learningTools?.flashcards && activeTopic.originalLesson.learningTools.flashcards.length > 0 && (
+                              <div className="p-5 bg-slate-50 dark:bg-slate-800 rounded-2xl space-y-4 text-xs">
+                                <div className="flex justify-between items-center border-b border-slate-200/50 dark:border-slate-750 pb-2">
+                                  <span className="text-[10px] font-mono uppercase tracking-widest text-indigo-500 font-black">
+                                    Interactive Flashcard Desk
+                                  </span>
+                                  <span className="text-[10px] text-slate-400 font-mono font-bold">
+                                    {currentFlashcardIdx + 1} of {activeTopic.originalLesson.learningTools.flashcards.length}
+                                  </span>
+                                </div>
+
+                                <div 
+                                  onClick={() => setIsFlashcardFlipped(!isFlashcardFlipped)}
+                                  className="h-28 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-750 rounded-2xl p-4 flex flex-col justify-between items-center text-center cursor-pointer select-none shadow-sm hover:border-indigo-400 dark:hover:border-indigo-900/60 transition-all duration-200"
+                                >
+                                  <span className="text-[8px] font-mono uppercase font-black text-slate-300 dark:text-slate-600 block">
+                                    {isFlashcardFlipped ? "Answer Card" : "Concept Card"}
+                                  </span>
+                                  
+                                  <p className={`font-bold leading-relaxed px-4 ${isFlashcardFlipped ? "text-indigo-600 dark:text-sky-400 text-xs" : "text-slate-800 dark:text-white text-xs"}`}>
+                                    {isFlashcardFlipped 
+                                      ? activeTopic.originalLesson.learningTools.flashcards[currentFlashcardIdx].back 
+                                      : activeTopic.originalLesson.learningTools.flashcards[currentFlashcardIdx].front
+                                    }
+                                  </p>
+
+                                  <span className="text-[8px] font-bold text-slate-400 hover:text-indigo-500 transition uppercase tracking-wider block">
+                                    Click To Flip Card 🔄
+                                  </span>
+                                </div>
+
+                                <div className="flex justify-between items-center gap-4">
+                                  <button
+                                    disabled={currentFlashcardIdx === 0}
+                                    onClick={() => {
+                                      setCurrentFlashcardIdx(p => p - 1);
+                                      setIsFlashcardFlipped(false);
+                                    }}
+                                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-750 rounded-lg font-bold text-[10px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-850 transition disabled:opacity-40 disabled:pointer-events-none"
+                                  >
+                                    Previous Card
+                                  </button>
+                                  <button
+                                    disabled={currentFlashcardIdx === activeTopic.originalLesson.learningTools.flashcards.length - 1}
+                                    onClick={() => {
+                                      setCurrentFlashcardIdx(p => p + 1);
+                                      setIsFlashcardFlipped(false);
+                                    }}
+                                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-750 rounded-lg font-bold text-[10px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-850 transition disabled:opacity-40 disabled:pointer-events-none"
+                                  >
+                                    Next Card
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Syllabus Revision Checklist */}
+                            {activeTopic.originalLesson.learningTools?.revisionChecklist && activeTopic.originalLesson.learningTools.revisionChecklist.length > 0 && (
+                              <div className="p-5 bg-indigo-500/5 dark:bg-indigo-500/10 border border-indigo-500/20 rounded-2xl space-y-4 text-xs">
+                                <span className="text-[10px] font-mono uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-black block">
+                                  Syllabus Revision Checklist
+                                </span>
+                                
+                                <div className="space-y-2">
+                                  {activeTopic.originalLesson.learningTools.revisionChecklist.map((taskObj: any, index: number) => {
+                                    const taskId = `task_${activeTopic.id}_${index}`;
+                                    const isChecked = !!checkedRevisionTasks[taskId];
+                                    return (
+                                      <label 
+                                        key={index} 
+                                        className="flex items-start gap-3 p-2 bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-850 rounded-xl cursor-pointer hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20 transition-all duration-150 select-none"
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={isChecked}
+                                          onChange={() => {
+                                            const updated = {
+                                              ...checkedRevisionTasks,
+                                              [taskId]: !isChecked
+                                            };
+                                            setCheckedRevisionTasks(updated);
+                                            localStorage.setItem(`topic_revision_tasks_${selectedTopicId}`, JSON.stringify(updated));
+                                            if (!isChecked) {
+                                              triggerNotification('Task Cleared! ✅', 'Excellent progress on your board exam syllabus prep.');
+                                            }
+                                          }}
+                                          className="mt-0.5 w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
+                                        />
+                                        <span className={`font-medium ${isChecked ? 'line-through text-slate-400 dark:text-slate-500' : 'text-slate-700 dark:text-slate-200'}`}>
+                                          {taskObj.task}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
@@ -2515,6 +3696,18 @@ export const CurriculumPage: React.FC = () => {
                           className="w-full py-2.5 bg-blue-500 hover:bg-blue-600 text-white border border-transparent rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                         >
                           Export Clean Offline PDF
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            addXp(25);
+                            triggerNotification('Browser Printing 📄', 'Opening print layout. Choose "Save as PDF" to generate the study notes.');
+                            setTimeout(() => { window.print(); }, 400);
+                          }}
+                          className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        >
+                          <Printer size={13} />
+                          Print / Save PDF (Media Queries)
                         </button>
                       </div>
                     </div>

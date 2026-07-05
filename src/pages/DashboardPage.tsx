@@ -97,14 +97,77 @@ export const DashboardPage: React.FC = () => {
     addDailyTask,
     achievements,
     triggerNotification,
-    addXp
+    addXp,
+    mcqs
   } = useApp();
 
-  const [dashboardMode, setDashboardMode] = useState<'ai' | 'standard'>('ai');
+  const [dashboardMode, setDashboardMode] = useState<'ai' | 'standard'>('standard');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCategory, setNewTaskCategory] = useState<'revision' | 'mcq' | 'lab' | 'reading'>('revision');
 
-  // --- Real-time Exam Countdown Widget States ---
+  // --- Dynamic Upcoming Exams States ---
+  const [customExams, setCustomExams] = useState<Array<{ id: string; title: string; date: string }>>(() => {
+    const saved = localStorage.getItem('dmlt_upcoming_exams');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        // Fallback to default
+      }
+    }
+    return [
+      { id: 'exam_1', title: 'OSSSC Lab Technician Recruitment Exam', date: '2026-07-24' },
+      { id: 'exam_2', title: 'SCB Biochemistry Annual Board Exam', date: '2026-08-04' },
+      { id: 'exam_3', title: 'Second Year Histology Practical Board', date: '2026-08-12' },
+    ];
+  });
+
+  const [newExamTitle, setNewExamTitle] = useState('');
+  const [newExamDate, setNewExamDate] = useState('');
+
+  useEffect(() => {
+    localStorage.setItem('dmlt_upcoming_exams', JSON.stringify(customExams));
+  }, [customExams]);
+
+  const handleAddExam = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newExamTitle.trim() || !newExamDate) return;
+    const newExam = {
+      id: `exam_${Date.now()}`,
+      title: newExamTitle.trim(),
+      date: newExamDate
+    };
+    setCustomExams([...customExams, newExam]);
+    setNewExamTitle('');
+    setNewExamDate('');
+    if (triggerNotification) {
+      triggerNotification('Exam Date Saved 📅', `Scheduled countdown for ${newExam.title}`);
+    }
+  };
+
+  const handleDeleteExam = (id: string) => {
+    const deleted = customExams.find(ex => ex.id === id);
+    setCustomExams(customExams.filter(ex => ex.id !== id));
+    if (deleted && triggerNotification) {
+      triggerNotification('Exam Removed 🗑️', `Removed countdown for ${deleted.title}`);
+    }
+  };
+
+  // Helper to find the closest future exam with timestamp
+  const getNextExam = () => {
+    const now = Date.now();
+    const futureExams = customExams
+      .map(exam => ({
+        ...exam,
+        timestamp: new Date(`${exam.date}T10:00:00`).getTime() // assume 10:00 AM
+      }))
+      .filter(exam => exam.timestamp > now)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    
+    return futureExams[0] || null;
+  };
+
+  // --- Real-time Dynamic Exam Countdown Widget States ---
   const [countdownTime, setCountdownTime] = useState({
     days: 0,
     hours: 0,
@@ -113,8 +176,8 @@ export const DashboardPage: React.FC = () => {
     isOver: false
   });
 
-  // Target exam date: July 24, 2026 at 10:00:00 AM (OSSSC Lab Tech Exam)
-  const examTargetDate = new Date('2026-07-24T10:00:00').getTime();
+  const nextExam = getNextExam();
+  const examTargetDate = nextExam ? nextExam.timestamp : new Date('2026-07-24T10:00:00').getTime();
 
   useEffect(() => {
     const updateCountdown = () => {
@@ -138,6 +201,28 @@ export const DashboardPage: React.FC = () => {
     const interval = setInterval(updateCountdown, 1000);
     return () => clearInterval(interval);
   }, [examTargetDate]);
+
+  // Dynamic leaderboard generator based on user study points
+  const getTopScholars = () => {
+    const baseScholars = [
+      { name: 'Rajesh Mohapatra', college: 'SCB Medical College, Cuttack', points: 210, avatar: '👨‍🔬', isSelf: false },
+      { name: 'Subhashree Nayak', college: 'MKCG Medical College, Berhampur', points: 185, avatar: '👩‍🔬', isSelf: false },
+      { name: 'Amit Patnaik', college: 'VIMSAR, Burla', points: 95, avatar: '🔬', isSelf: false },
+      { name: 'Priyadarshini Das', college: 'FM Medical College, Balasore', points: 80, avatar: '🧬', isSelf: false },
+    ];
+    
+    if (user) {
+      baseScholars.push({
+        name: user.name || 'Pitendra Kumar',
+        college: user.collegeName || 'SCB Medical College, Cuttack',
+        points: user.studyPoints || 0,
+        isSelf: true,
+        avatar: '🩸'
+      } as any);
+    }
+    
+    return baseScholars.sort((a, b) => b.points - a.points).slice(0, 5);
+  };
 
 
   // --- Learning Streak Counter States ---
@@ -198,47 +283,76 @@ export const DashboardPage: React.FC = () => {
   ];
 
 
-  // --- Daily Quiz States ---
-  const [currentQuizIndex, setCurrentQuizIndex] = useState<number>(0);
-  const [selectedOptionIndex, setSelectedOptionIndex] = useState<number | null>(null);
-  const [isQuizSubmitted, setIsQuizSubmitted] = useState<boolean>(false);
-  const [isAnswerCorrect, setIsAnswerCorrect] = useState<boolean | null>(null);
+  // --- Daily 5-MCQ DMLT Quiz States ---
+  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [quizCurrentIdx, setQuizCurrentIdx] = useState<number>(0);
+  const [quizSelectedOption, setQuizSelectedOption] = useState<number | null>(null);
+  const [quizIsSubmitted, setQuizIsSubmitted] = useState<boolean>(false);
+  const [quizIsFinished, setQuizIsFinished] = useState<boolean>(false);
+  const [quizScore, setQuizScore] = useState<number>(0);
+  const [quizStarted, setQuizStarted] = useState<boolean>(false);
 
-  const activeQuestion = dailyQuizQuestions[currentQuizIndex];
+  // Initialize quiz questions with 5 high-yield MCQs
+  useEffect(() => {
+    if (quizQuestions.length === 0) {
+      const sourceQuestions = (mcqs && mcqs.length >= 5) ? mcqs : dailyQuizQuestions;
+      const shuffled = [...sourceQuestions].sort(() => 0.5 - Math.random());
+      setQuizQuestions(shuffled.slice(0, 5));
+    }
+  }, [mcqs]);
+
+  const handleStartDailyQuiz = () => {
+    const sourceQuestions = (mcqs && mcqs.length >= 5) ? mcqs : dailyQuizQuestions;
+    const shuffled = [...sourceQuestions].sort(() => 0.5 - Math.random());
+    setQuizQuestions(shuffled.slice(0, 5));
+    setQuizCurrentIdx(0);
+    setQuizSelectedOption(null);
+    setQuizIsSubmitted(false);
+    setQuizIsFinished(false);
+    setQuizScore(0);
+    setQuizStarted(true);
+    triggerNotification('Daily Quiz Started! ⚡', 'Answer all 5 questions to receive study points & XP rewards.');
+  };
 
   const handleQuizAnswerSelect = (optionIdx: number) => {
-    if (isQuizSubmitted) return;
-    setSelectedOptionIndex(optionIdx);
+    if (quizIsSubmitted) return;
+    setQuizSelectedOption(optionIdx);
   };
 
   const handleQuizSubmit = () => {
-    if (selectedOptionIndex === null || isQuizSubmitted) return;
+    if (quizSelectedOption === null || quizIsSubmitted) return;
     
-    const correct = selectedOptionIndex === activeQuestion.correctAnswerIndex;
-    setIsQuizSubmitted(true);
-    setIsAnswerCorrect(correct);
+    const currentQ = quizQuestions[quizCurrentIdx];
+    const isCorrect = quizSelectedOption === currentQ.correctAnswerIndex;
     
-    if (correct) {
-      addXp(60);
-      triggerNotification('Correct Answer! 🌟', 'Excellent clinical logic applied. +60 XP');
+    setQuizIsSubmitted(true);
+    if (isCorrect) {
+      setQuizScore(prev => prev + 1);
+      triggerNotification('Correct! 🌟', 'Great diagnostic understanding.');
     } else {
-      triggerNotification('Incorrect Answer', 'Review the physiological rationale below.');
+      triggerNotification('Incorrect ❌', 'Review the physiological explanation.');
     }
   };
 
-  const handleDrawNewQuizQuestion = () => {
-    // Pick a different question randomly
-    let nextIdx = currentQuizIndex;
-    if (dailyQuizQuestions.length > 1) {
-      while (nextIdx === currentQuizIndex) {
-        nextIdx = Math.floor(Math.random() * dailyQuizQuestions.length);
+  const handleQuizNext = () => {
+    if (quizCurrentIdx < 4) {
+      setQuizCurrentIdx(prev => prev + 1);
+      setQuizSelectedOption(null);
+      setQuizIsSubmitted(false);
+    } else {
+      setQuizIsFinished(true);
+      const pointsReward = quizScore * 10; // 10 Study Points per correct answer
+      const xpReward = quizScore * 20; // 20 XP per correct answer
+      
+      addXp(xpReward);
+      if (user) {
+        setUser({
+          ...user,
+          studyPoints: (user.studyPoints || 0) + pointsReward
+        });
       }
+      triggerNotification('Daily Quiz Completed! 🎉', `You scored ${quizScore}/5! Earned +${pointsReward} Study Points & +${xpReward} XP!`);
     }
-    setCurrentQuizIndex(nextIdx);
-    setSelectedOptionIndex(null);
-    setIsQuizSubmitted(false);
-    setIsAnswerCorrect(null);
-    triggerNotification('New Board Quiz ⚡', 'Clinical teaser drawn. Study the parameters!');
   };
 
 
@@ -390,15 +504,17 @@ export const DashboardPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-900/40 rounded text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
                 <Calendar size={11} />
-                Nearest Board Exam
+                {nextExam ? 'Nearest Board Exam' : 'No Active Exam'}
               </span>
-              <span className="text-slate-400 text-xs font-semibold">| OSSSC Recruitment Drive</span>
+              <span className="text-slate-400 text-xs font-semibold">| Personal Study Tracker</span>
             </div>
             <h3 className="font-display text-lg font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5">
-              OSSSC Lab Technician Recruitment Exam 2026
+              {nextExam ? nextExam.title : 'All Board Exams Completed'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-              High-priority state competitive exam. Syllabus focus indexes count 30% for Clinical Hematology/Blood Banking & 20% for Pathology.
+              {nextExam 
+                ? `You have a scheduled assessment on ${new Date(`${nextExam.date}T10:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}. Stay prepared and complete daily targets!` 
+                : 'Plan your board goals or internal collegiate term schedules using the interactive Upcoming Exams planner at the bottom of the dashboard.'}
             </p>
           </div>
 
@@ -861,7 +977,7 @@ export const DashboardPage: React.FC = () => {
           <div id="daily-quiz" className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-4 shadow-sm relative overflow-hidden">
             <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-full blur-xl pointer-events-none" />
             
-            <div className="flex justify-between items-start">
+            <div className="flex justify-between items-start pb-2 border-b border-slate-50 dark:border-slate-800/60">
               <div className="space-y-0.5">
                 <span className="text-[9px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest flex items-center gap-1">
                   <BookOpenCheck size={12} />
@@ -869,114 +985,179 @@ export const DashboardPage: React.FC = () => {
                 </span>
                 <h3 className="font-display text-base font-bold text-slate-800 dark:text-white">Daily Board Quiz</h3>
               </div>
-              <button
-                onClick={handleDrawNewQuizQuestion}
-                className="p-1.5 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-lg transition"
-                title="Draw a new board level teaser question"
-              >
-                <RefreshCw size={13} className="animate-spin-slow" />
-              </button>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              {/* Question card header */}
-              <div className="flex justify-between items-center">
-                <span className="text-[9px] font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded font-bold uppercase">
-                  {activeQuestion.category}
+              
+              {quizStarted && !quizIsFinished && (
+                <span className="text-[10px] font-mono font-bold text-slate-400">
+                  Question {quizCurrentIdx + 1} of 5
                 </span>
-                <span className="text-[9px] font-mono font-bold text-emerald-500">+60 XP Reward</span>
-              </div>
-
-              {/* Question text */}
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-relaxed">
-                {activeQuestion.question}
-              </p>
-
-              {/* Multiple choice options */}
-              <div className="space-y-2 pt-2">
-                {activeQuestion.options.map((opt, idx) => {
-                  let buttonStyle = "bg-slate-50 hover:bg-slate-100 dark:bg-slate-950/40 dark:hover:bg-slate-800 border-slate-100 dark:border-slate-800 text-slate-700 dark:text-slate-300";
-                  
-                  if (selectedOptionIndex === idx) {
-                    buttonStyle = "bg-blue-50 dark:bg-blue-950/30 border-blue-400 dark:border-blue-900 text-blue-600 dark:text-blue-400 font-bold";
-                  }
-
-                  if (isQuizSubmitted) {
-                    if (idx === activeQuestion.correctAnswerIndex) {
-                      buttonStyle = "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 font-bold";
-                    } else if (selectedOptionIndex === idx) {
-                      buttonStyle = "bg-red-50 dark:bg-red-950/30 border-red-400 dark:border-red-900 text-red-600 dark:text-rose-400 font-bold";
-                    } else {
-                      buttonStyle = "opacity-60 bg-slate-50 dark:bg-slate-950/20 border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-600";
-                    }
-                  }
-
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => handleQuizAnswerSelect(idx)}
-                      disabled={isQuizSubmitted}
-                      className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-start gap-2.5 ${buttonStyle}`}
-                    >
-                      <span className="w-5 h-5 rounded-full bg-slate-200/50 dark:bg-slate-800/80 flex items-center justify-center text-[10px] font-bold text-slate-500 shrink-0">
-                        {['A', 'B', 'C', 'D'][idx]}
-                      </span>
-                      <span>{opt}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Quiz Submit Actions & Feedback */}
-              <AnimatePresence mode="wait">
-                {!isQuizSubmitted ? (
-                  <button
-                    onClick={handleQuizSubmit}
-                    disabled={selectedOptionIndex === null}
-                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                      selectedOptionIndex === null
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
-                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/10 hover:scale-[1.01] active:scale-[0.99]'
-                    }`}
-                  >
-                    Submit Answer
-                  </button>
-                ) : (
-                  <motion.div
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-4 rounded-xl space-y-2 border text-xs"
-                    style={{
-                      backgroundColor: isAnswerCorrect ? 'rgba(16, 185, 129, 0.05)' : 'rgba(239, 68, 68, 0.05)',
-                      borderColor: isAnswerCorrect ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 font-bold">
-                      {isAnswerCorrect ? (
-                        <>
-                          <CheckCircle2 size={14} className="text-emerald-500 fill-emerald-50 dark:fill-slate-900" />
-                          <span className="text-emerald-700 dark:text-emerald-400">Correct Response! (+60 XP)</span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertCircle size={14} className="text-red-500" />
-                          <span className="text-red-600 dark:text-red-400">Incorrect Response</span>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
-                      {activeQuestion.explanation}
-                    </p>
-                    <button
-                      onClick={handleDrawNewQuizQuestion}
-                      className="mt-2 text-[10px] font-bold text-blue-500 hover:underline flex items-center gap-0.5"
-                    >
-                      Try Another Question <ChevronRight size={10} />
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              )}
             </div>
+
+            {!quizStarted ? (
+              /* Start Screen */
+              <div className="py-6 text-center space-y-4">
+                <div className="w-12 h-12 bg-blue-50 dark:bg-blue-950/40 rounded-2xl flex items-center justify-center mx-auto text-blue-500">
+                  <GraduationCap size={24} />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-xs text-slate-800 dark:text-white">Ready for today's Board Challenge?</h4>
+                  <p className="text-[10px] text-slate-400 max-w-xs mx-auto leading-relaxed">
+                    Test your medical laboratory science skills across Hematology, Microbiology, and Biochemistry with 5 high-yield MCQs.
+                  </p>
+                </div>
+                
+                <div className="flex justify-center gap-3 text-[9px] font-bold text-slate-400">
+                  <span className="px-2 py-1 bg-slate-50 dark:bg-slate-800 rounded-md">⭐ +50 Study Points Potential</span>
+                  <span className="px-2 py-1 bg-slate-50 dark:bg-slate-800 rounded-md">📚 Real Board Database</span>
+                </div>
+
+                <button
+                  onClick={handleStartDailyQuiz}
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/10 hover:scale-[1.01] active:scale-[0.99] transition-all"
+                >
+                  Begin 5-Question Daily Quiz
+                </button>
+              </div>
+            ) : quizIsFinished ? (
+              /* Finished Screen */
+              <div className="py-6 text-center space-y-4">
+                <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-950/40 rounded-2xl flex items-center justify-center mx-auto text-emerald-500">
+                  <Award size={24} />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-bold text-xs text-slate-800 dark:text-white">Quiz Completed!</h4>
+                  <p className="text-[10px] text-slate-400">
+                    You answered <span className="font-extrabold text-emerald-500">{quizScore} out of 5</span> questions correctly today.
+                  </p>
+                </div>
+
+                {/* Score visualization circle */}
+                <div className="relative w-24 h-24 mx-auto flex items-center justify-center rounded-full border-4 border-emerald-500/20">
+                  <div className="text-center">
+                    <span className="font-display text-2xl font-extrabold text-slate-800 dark:text-white block leading-none">
+                      {Math.round((quizScore / 5) * 100)}%
+                    </span>
+                    <span className="text-[8px] uppercase text-slate-400 font-bold tracking-wider">Accuracy</span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl space-y-1 text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between">
+                    <span>Study Points Earned:</span>
+                    <span className="text-amber-500 font-bold">+{quizScore * 10} pts</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>XP Gained:</span>
+                    <span className="text-blue-500 font-bold">+{quizScore * 20} XP</span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleStartDailyQuiz}
+                  className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-all"
+                >
+                  Take Another Challenge
+                </button>
+              </div>
+            ) : (
+              /* Active Question screen */
+              <div className="space-y-3 pt-1">
+                {quizQuestions[quizCurrentIdx] && (
+                  <>
+                    <div className="flex justify-between items-center text-[9px] font-mono">
+                      <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded font-bold uppercase truncate max-w-[150px]">
+                        {quizQuestions[quizCurrentIdx].category === 'academic' ? 'Academic Syllabus' : (quizQuestions[quizCurrentIdx].category || 'General DMLT')}
+                      </span>
+                      <span className="text-emerald-500 font-bold">+10 Study Points Reward</span>
+                    </div>
+
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-relaxed min-h-[40px]">
+                      {quizQuestions[quizCurrentIdx].question}
+                    </p>
+
+                    <div className="space-y-2 pt-1">
+                      {quizQuestions[quizCurrentIdx].options.map((opt: string, idx: number) => {
+                        let buttonStyle = "bg-slate-50 hover:bg-slate-100 dark:bg-slate-950/40 dark:hover:bg-slate-800 border-slate-100 dark:border-slate-800 text-slate-700 dark:text-slate-300";
+                        
+                        if (quizSelectedOption === idx) {
+                          buttonStyle = "bg-blue-50 dark:bg-blue-950/30 border-blue-400 dark:border-blue-900 text-blue-600 dark:text-blue-400 font-bold";
+                        }
+
+                        if (quizIsSubmitted) {
+                          if (idx === quizQuestions[quizCurrentIdx].correctAnswerIndex) {
+                            buttonStyle = "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 font-bold";
+                          } else if (quizSelectedOption === idx) {
+                            buttonStyle = "bg-red-50 dark:bg-red-950/30 border-red-400 dark:border-red-900 text-red-600 dark:text-rose-400 font-bold";
+                          } else {
+                            buttonStyle = "opacity-60 bg-slate-50 dark:bg-slate-950/20 border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-600";
+                          }
+                        }
+
+                        return (
+                          <button
+                            key={idx}
+                            onClick={() => handleQuizAnswerSelect(idx)}
+                            disabled={quizIsSubmitted}
+                            className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-start gap-2.5 ${buttonStyle}`}
+                          >
+                            <span className="w-5 h-5 rounded-full bg-slate-200/50 dark:bg-slate-800/80 flex items-center justify-center text-[10px] font-bold text-slate-500 shrink-0">
+                              {['A', 'B', 'C', 'D'][idx]}
+                            </span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <AnimatePresence mode="wait">
+                      {!quizIsSubmitted ? (
+                        <button
+                          onClick={handleQuizSubmit}
+                          disabled={quizSelectedOption === null}
+                          className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                            quizSelectedOption === null
+                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/10 hover:scale-[1.01] active:scale-[0.99]'
+                          }`}
+                        >
+                          Submit Answer
+                        </button>
+                      ) : (
+                        <motion.div
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-xl space-y-2 border border-slate-100 dark:border-slate-800/85 text-xs"
+                        >
+                          <div className="flex items-center gap-1.5 font-bold">
+                            {quizSelectedOption === quizQuestions[quizCurrentIdx].correctAnswerIndex ? (
+                              <>
+                                <CheckCircle2 size={14} className="text-emerald-500 fill-emerald-50 dark:fill-slate-900" />
+                                <span className="text-emerald-700 dark:text-emerald-400">Correct Response!</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertCircle size={14} className="text-red-500" />
+                                <span className="text-red-600 dark:text-red-400">Incorrect Response</span>
+                              </>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
+                            {quizQuestions[quizCurrentIdx].explanation}
+                          </p>
+                          <button
+                            onClick={handleQuizNext}
+                            className="w-full mt-2 py-2 bg-slate-900 hover:bg-slate-850 text-white rounded-lg font-bold flex items-center justify-center gap-1 text-[10px]"
+                          >
+                            {quizCurrentIdx < 4 ? 'Next Question' : 'Complete Quiz & View Score'}
+                            <ChevronRight size={12} />
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Subject diagnostic triage and earned badges widgets */}
@@ -1037,65 +1218,194 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* ============================================== */}
-      {/* 6. UPCOMING TIMELINES SECTION */}
+      {/* 6. COMPETITIVE EDGE & EXAMS MANAGEMENT GRID */}
       {/* ============================================== */}
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 space-y-4 shadow-sm">
-        <div>
-          <h3 className="font-display text-base font-bold text-slate-800 dark:text-white">Odisha DMLT Academic Board Timeline</h3>
-          <p className="text-[10px] text-slate-400">Stay aligned with upcoming clinical boards and state technician competitive announcements.</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            {
-              title: 'OSSSC Lab Technician Recruitment Exam',
-              date: 'July 24, 2026',
-              type: 'State Competitive',
-              desc: 'Syllabus covering Clinical Bacteriology culture media & Hematological cell counts.',
-              badge: '800+ Vacancies',
-              badgeColor: 'bg-red-50 text-red-600 border border-red-100 dark:bg-red-950/20 dark:border-red-900/40'
-            },
-            {
-              title: 'First Year Semester Theory Mock',
-              date: 'August 04, 2026',
-              type: 'Internal Mock',
-              desc: 'Grand curriculum review including blood cell morphology calculations & staining.',
-              badge: '100 MCQs',
-              badgeColor: 'bg-blue-50 text-blue-600 border border-blue-100 dark:bg-blue-950/20 dark:border-blue-900/40'
-            },
-            {
-              title: 'Second Year Histology Block Sectioning Practical',
-              date: 'August 12, 2026',
-              type: 'Practical Board',
-              desc: 'Live evaluation of microtomy section slicing & paraffin wax block mount setups.',
-              badge: 'SCB Campus',
-              badgeColor: 'bg-emerald-50 text-emerald-600 border border-emerald-100 dark:bg-emerald-950/20 dark:border-emerald-900/40'
-            }
-          ].map((item, idx) => (
-            <div
-              key={idx}
-              className="p-4 bg-slate-50 dark:bg-slate-950/30 rounded-xl border border-slate-100 dark:border-slate-800 flex flex-col justify-between space-y-4"
-            >
-              <div className="space-y-1.5">
-                <div className="flex justify-between items-start gap-2">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{item.type}</span>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${item.badgeColor}`}>{item.badge}</span>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        {/* Left Column: Top Scholars Leaderboard (5 cols) */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 shadow-sm relative overflow-hidden flex flex-col justify-between">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/5 rounded-full blur-xl pointer-events-none" />
+            
+            <div className="space-y-4">
+              <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2">
+                <div className="space-y-0.5">
+                  <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-widest flex items-center gap-1">
+                    <Award size={12} className="text-amber-500" />
+                    Statewide Leaderboard
+                  </span>
+                  <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-800 dark:text-white">DMLT Top Scholars</h3>
                 </div>
-                <h4 className="font-display text-xs font-bold text-slate-800 dark:text-white line-clamp-2">{item.title}</h4>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">{item.desc}</p>
+                <span className="text-[9px] font-bold text-slate-400 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-md">
+                  Study Points
+                </span>
               </div>
-              <div className="flex justify-between items-center text-[10px] font-bold text-slate-700 dark:text-slate-300">
-                <span>Date: {item.date}</span>
-                <button
-                  onClick={() => setCurrentPage('govt_exam_prep')}
-                  className="text-blue-500 hover:underline flex items-center gap-0.5"
-                >
-                  Details <ArrowUpRight size={10} />
-                </button>
+              
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Rankings of top medical laboratory technology students in Odisha. Complete focused study sessions with the <strong>Pomodoro Timer</strong> or answer daily quiz questions to earn points and claim your spot!
+              </p>
+              
+              <div className="space-y-2.5 pt-1">
+                {getTopScholars().map((scholar, idx) => {
+                  const isUser = scholar.isSelf;
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-3 rounded-xl flex items-center justify-between border transition-all ${
+                        isUser
+                          ? 'bg-blue-50/70 dark:bg-blue-950/20 border-blue-200 dark:border-blue-900 shadow-sm'
+                          : 'bg-slate-50/50 dark:bg-slate-950/20 border-slate-100/50 dark:border-slate-800/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                          idx === 0 ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' :
+                          idx === 1 ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' :
+                          idx === 2 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400' :
+                          'bg-slate-100 text-slate-500 dark:bg-slate-800/40 dark:text-slate-400'
+                        }`}>
+                          {idx + 1}
+                        </div>
+                        <div className="text-sm font-bold shrink-0">
+                          {scholar.avatar}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className={`text-xs font-bold truncate ${isUser ? 'text-blue-700 dark:text-blue-400' : 'text-slate-800 dark:text-slate-200'}`}>
+                            {scholar.name} {isUser && <span className="text-[8px] font-mono font-bold bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 px-1 py-0.5 rounded ml-1">YOU</span>}
+                          </h4>
+                          <p className="text-[9px] text-slate-400 truncate">{scholar.college}</p>
+                        </div>
+                      </div>
+                      
+                      <div className="text-right shrink-0 pl-2">
+                        <span className={`text-xs font-mono font-extrabold ${isUser ? 'text-blue-600 dark:text-blue-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                          {scholar.points} pts
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-          ))}
+            
+            <div className="pt-4 border-t border-slate-150 dark:border-slate-800/80 text-center">
+              <button
+                onClick={() => setCurrentPage('study_timer')}
+                className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5"
+              >
+                <Clock size={13} />
+                Launch Pomodoro to Earn Points 🍅
+              </button>
+            </div>
+          </div>
         </div>
+
+        {/* Right Column: Upcoming Exams Countdown & Planner (7 cols) */}
+        <div className="lg:col-span-7 space-y-6">
+          <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4 shadow-sm flex flex-col justify-between">
+            <div className="space-y-4">
+              <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2">
+                <div className="space-y-0.5">
+                  <span className="text-[9px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-widest flex items-center gap-1">
+                    <Calendar size={12} />
+                    Exam Schedule Manager
+                  </span>
+                  <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-800 dark:text-white font-display">Upcoming Assessment Planner</h3>
+                </div>
+              </div>
+
+              {/* Add Custom Exam Form */}
+              <form onSubmit={handleAddExam} className="bg-slate-50 dark:bg-slate-950 p-4 rounded-2xl border border-slate-100 dark:border-slate-850 space-y-3">
+                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block uppercase tracking-wider">
+                  Schedule New Assessment
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-bold text-slate-400 uppercase block">Exam Title</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g., SCB Microbiology Term Test"
+                      value={newExamTitle}
+                      onChange={(e) => setNewExamTitle(e.target.value)}
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-bold text-slate-400 uppercase block">Exam Date</label>
+                    <input
+                      type="date"
+                      required
+                      value={newExamDate}
+                      onChange={(e) => setNewExamDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <Plus size={14} />
+                  Add Assessment Countdown
+                </button>
+              </form>
+
+              {/* Exams list */}
+              <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
+                {customExams.length > 0 ? (
+                  customExams.map((exam) => {
+                    const isFuture = new Date(`${exam.date}T10:00:00`).getTime() > Date.now();
+                    const examDateObj = new Date(`${exam.date}T10:00:00`);
+                    return (
+                      <div
+                        key={exam.id}
+                        className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
+                          isFuture 
+                            ? 'bg-slate-50/70 dark:bg-slate-950/20 border-slate-150 dark:border-slate-800/80' 
+                            : 'bg-slate-50/20 dark:bg-slate-950/5 border-slate-100 dark:border-slate-800/45 opacity-60'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                            {exam.title}
+                          </h4>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-400 font-medium">
+                            <span>Date: {examDateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                            <span>•</span>
+                            <span className={isFuture ? 'text-emerald-500 font-bold' : 'text-slate-400'}>
+                              {isFuture ? 'Upcoming' : 'Concluded'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0 pl-2">
+                          {isFuture && (
+                            <span className="px-2 py-1 bg-rose-50 dark:bg-rose-950/20 text-rose-500 text-[9px] font-mono font-bold rounded-lg border border-rose-100 dark:border-rose-900/30">
+                              {Math.ceil((new Date(`${exam.date}T10:00:00`).getTime() - Date.now()) / (1000 * 60 * 60 * 24))} Days Left
+                            </span>
+                          )}
+                          <button
+                            onClick={() => handleDeleteExam(exam.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-500 transition-colors"
+                            title="Delete exam countdown"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    No custom assessments configured. Schedule one above!
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
 
     </div>

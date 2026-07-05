@@ -103,17 +103,29 @@ Fields to populate:
     - flowchart: Description/instructions for a laboratory process flowchart
     - processIllustration: Description/instructions of a step-by-step lab process
     - equipmentImage: Description of the laboratory apparatus or analyzer used
-    - sampleResultImage: Description of the visible test results (e.g. smear microscopy, agglutination, color change)
+    - table: Description/instructions of structured tabular data related to the topic
+    - comparisonChart: Description/instructions of a comparison or differential chart
 17. originalLesson: An object containing:
+    - introduction: string (DMLT student-friendly engaging introduction summarizing the topic)
     - topicOverview: { what: string, why: string, learningObjectives: string[] }
-    - beginnerExplanation: string (deeply detailed but simple explanation)
-    - detailedExplanation: string (expert-level clinical explanation)
+    - learningObjectives: string[] (Clear bullet points of what students will master)
+    - beginnerExplanation: string (very clear, simple explanation using zero unnecessary jargon)
+    - detailedExplanation: string (expert-level clinical scientific medical rationale)
+    - clinicalRelevance: string (clinical diagnostic significance of this parameter/procedure in patient care)
     - laboratoryApplication: { description: string, instruments: string[], workflow: string[] }
-    - realLifeExample: string
     - keyTerms: array of objects { term, definition, pronunciation }
-    - commonMistakes: array of objects { mistake, tip }
-    - memoryTricks: array of objects { trick, explanation } (mnemonics, etc.)
-    - quickRevision: array of strings
+    - importantPoints: array of strings (key exam high-yield takeaway points)
+    - commonMistakes: array of objects { mistake, tip } (pre-analytical/analytical/post-analytical pitfalls)
+    - memoryTricks: array of objects { trick, explanation } (mnemonics, acrostics, memory aids)
+    - quickRevision: array of strings (scannable bullet points for recap)
+    - faqs: array of objects { question, answer } (interactive student FAQs)
+    - practicalConnection: string (links topic to hands-on practical log protocols and viva questions)
+    - references: array of strings (recommended books like Sood, Godkar, Mukherjee, or board guidelines)
+    - visualPlaceholders: { flowchart: string, conceptDiagram: string, equipmentImage: string, processIllustration: string, table: string, comparisonChart: string }
+    - learningTools: {
+        flashcards: array of objects { front: string, back: string },
+        revisionChecklist: array of objects { task: string, isChecked: boolean }
+      }
     - selfAssessment: {
         mcqs: array of exactly 5 MCQs. Each MCQ object must be: {
           question: string,
@@ -124,8 +136,6 @@ Fields to populate:
         shortAnswer: array of exactly 2 short-answer questions { question, sampleAnswer },
         longAnswer: exactly 1 long-answer question { question, sampleAnswer }
       }
-    - practicalConnection: string (links this topic to actual hands-on laboratory practicals)
-    - references: array of strings (recommended books or state guidelines)
 
 Return only a valid JSON matching this structure. Ensure all fields are filled with high-quality, professional educational text. Do not return any markdown wraps or backticks outside of the raw JSON.`;
 

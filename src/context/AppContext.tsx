@@ -46,6 +46,7 @@ export type PageId =
   | 'subjects'
   | 'topic_learning'
   | 'practical_lab'
+  | 'community_forum'
   | 'notes'
   | 'diagrams'
   | 'mcq_practice'
@@ -61,6 +62,7 @@ export type PageId =
   | 'bookmarks'
   | 'revision'
   | 'flashcards'
+  | 'concept_mapper'
   | 'downloads'
   | 'pdf_notes'
   | 'daily_planner'
@@ -145,6 +147,7 @@ interface AppContextType {
   addXp: (amount: number) => void;
   triggerNotification: (title: string, message: string) => void;
   notification: { title: string; message: string } | null;
+  recordStudyActivity: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -167,7 +170,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // User auth state
   const [user, setUser] = useState<UserProfile | null>(() => {
     const saved = localStorage.getItem('dmlt_user_profile');
-    return saved ? JSON.parse(saved) : mockUserProfile; // Logged in as Pitendra by default for smooth dashboard loading
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.studyPoints !== 'number') {
+          parsed.studyPoints = 120;
+        }
+        return parsed;
+      } catch {
+        return mockUserProfile;
+      }
+    }
+    return mockUserProfile;
   });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authStep, setAuthStep] = useState<'login' | 'otp' | 'forgot' | 'profile_setup'>('login');
@@ -240,6 +254,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       })
       .catch((err) => console.error('Error fetching custom topics:', err));
+  }, []);
+
+  // Initialize and calculate learning streak on load
+  useEffect(() => {
+    let savedDates: string[] = [];
+    const saved = localStorage.getItem('dmlt_study_dates');
+    if (!saved) {
+      const initialDates: string[] = [];
+      const today = new Date();
+      // Seed last 14 days
+      for (let i = 0; i < 14; i++) {
+        const d = new Date();
+        d.setDate(today.getDate() - i);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        initialDates.push(`${year}-${month}-${day}`);
+      }
+      localStorage.setItem('dmlt_study_dates', JSON.stringify(initialDates));
+      savedDates = initialDates;
+    } else {
+      try {
+        savedDates = JSON.parse(saved);
+      } catch {
+        savedDates = [];
+      }
+    }
+
+    if (user && Array.isArray(savedDates)) {
+      const getLocalDateStringOfDate = (d: Date) => {
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      };
+      
+      const todayStr = getLocalDateStringOfDate(new Date());
+      const uniqueDates = Array.from(new Set(savedDates)).sort((a, b) => b.localeCompare(a));
+      
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayStr = getLocalDateStringOfDate(yesterday);
+      
+      let streak = 0;
+      if (uniqueDates.includes(todayStr) || uniqueDates.includes(yesterdayStr)) {
+        let currentCheckDate = uniqueDates.includes(todayStr) ? new Date() : yesterday;
+        let attempts = 0; // prevent infinite loops
+        while (attempts < 1000) {
+          attempts++;
+          const checkStr = getLocalDateStringOfDate(currentCheckDate);
+          if (uniqueDates.includes(checkStr)) {
+            streak++;
+            currentCheckDate.setDate(currentCheckDate.getDate() - 1);
+          } else {
+            break;
+          }
+        }
+      }
+      
+      if (user.streakDays !== streak) {
+        setUser(prev => prev ? { ...prev, streakDays: streak } : null);
+      }
+    }
   }, []);
 
   const addCustomTopic = async (topicData: {
@@ -341,10 +418,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (user) {
                 setUser({
                   ...user,
-                  studyTimeMinutes: user.studyTimeMinutes + 25
+                  studyTimeMinutes: user.studyTimeMinutes + 25,
+                  studyPoints: (user.studyPoints || 0) + 15
                 });
               }
-              triggerNotification('Study Goal Achieved!', 'You completed a 25-minute Pomodoro study session! +150 XP');
+              triggerNotification('Study Goal Achieved! 🍅', 'You completed a 25-minute Pomodoro study session! +150 XP & +15 Study Points');
             } else {
               triggerNotification('Break Over!', 'Time to focus again. Keep studying DMLT modules!');
             }
@@ -366,18 +444,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTimerSeconds(timerMode === 'focus' ? 1500 : 300);
   };
 
+  const recordStudyActivity = () => {
+    if (!user) return;
+    
+    const getLocalDateStringOfDate = (d: Date) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+    
+    const todayStr = getLocalDateStringOfDate(new Date());
+    
+    let savedDates: string[] = [];
+    const saved = localStorage.getItem('dmlt_study_dates');
+    if (saved) {
+      try {
+        savedDates = JSON.parse(saved);
+      } catch {
+        savedDates = [];
+      }
+    }
+    
+    if (!Array.isArray(savedDates)) {
+      savedDates = [];
+    }
+    
+    if (!savedDates.includes(todayStr)) {
+      savedDates.push(todayStr);
+      localStorage.setItem('dmlt_study_dates', JSON.stringify(savedDates));
+    }
+    
+    const uniqueDates = Array.from(new Set(savedDates)).sort((a, b) => b.localeCompare(a));
+    
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = getLocalDateStringOfDate(yesterday);
+    
+    let streak = 0;
+    if (uniqueDates.includes(todayStr) || uniqueDates.includes(yesterdayStr)) {
+      let currentCheckDate = uniqueDates.includes(todayStr) ? new Date() : yesterday;
+      let attempts = 0;
+      while (attempts < 1000) {
+        attempts++;
+        const checkStr = getLocalDateStringOfDate(currentCheckDate);
+        if (uniqueDates.includes(checkStr)) {
+          streak++;
+          currentCheckDate.setDate(currentCheckDate.getDate() - 1);
+        } else {
+          break;
+        }
+      }
+    }
+    
+    setUser(prev => {
+      if (!prev) return null;
+      if (prev.streakDays === streak) return prev;
+      return {
+        ...prev,
+        streakDays: streak
+      };
+    });
+  };
+
   const addXp = (amount: number) => {
     if (!user) return;
     const updatedXp = user.totalXp + amount;
-    setUser({
-      ...user,
-      totalXp: updatedXp
+    setUser(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        totalXp: updatedXp
+      };
     });
 
     // Check achievements
     if (updatedXp >= 4000 && !mockAchievements.find(a => a.id === 'ach_3')?.unlockedAt) {
       triggerNotification('Achievement Unlocked!', 'You earned the Hemato King badge!');
     }
+
+    // Automatically record study activity and update streak
+    recordStudyActivity();
   };
 
   const triggerNotification = (title: string, message: string) => {
@@ -512,7 +659,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTask,
         addXp,
         triggerNotification,
-        notification
+        notification,
+        recordStudyActivity
       }}
     >
       {children}

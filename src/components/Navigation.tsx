@@ -9,7 +9,8 @@ import { useApp, PageId } from '../context/AppContext';
 import {
   Menu, X, Search, Sun, Moon, Flame, LayoutDashboard, BookOpen, Clock, Award,
   GraduationCap, HelpCircle, FileText, ChevronRight, Settings, User, Bell,
-  FolderLock, Compass, Sparkles, BookMarked, Layers, Database, LogIn, CheckCircle2
+  FolderLock, Compass, Sparkles, BookMarked, Layers, Database, LogIn, CheckCircle2,
+  Network
 } from 'lucide-react';
 
 interface SidebarSection {
@@ -50,7 +51,8 @@ export const Navigation: React.FC = () => {
         { id: 'second_year', label: 'Second Year DMLT', icon: Layers, badge: 'Yr 2' },
         { id: 'subjects', label: 'All Subjects', icon: BookMarked },
         { id: 'topic_learning', label: 'Topic Learning', icon: Compass },
-        { id: 'practical_lab', label: 'Practical Lab Sim', icon: Compass, badge: '3D' }
+        { id: 'practical_lab', label: 'Practical Lab Sim', icon: Compass, badge: '3D' },
+        { id: 'community_forum', label: 'Community Forum', icon: HelpCircle, badge: 'Forum' }
       ]
     },
     {
@@ -79,6 +81,7 @@ export const Navigation: React.FC = () => {
         { id: 'pdf_notes', label: 'Syllabus PDF Notes', icon: FileText, badge: 'DL' },
         { id: 'diagrams', label: 'Lab Diagrams', icon: Layers },
         { id: 'flashcards', label: 'Revision Flashcards', icon: Sparkles },
+        { id: 'concept_mapper', label: 'Concept Mapper', icon: Network, badge: 'D3' },
         { id: 'daily_planner', label: 'Daily Planner', icon: Clock },
         { id: 'study_timer', label: 'Focus Study Timer', icon: Clock }
       ]
@@ -234,12 +237,23 @@ export const Navigation: React.FC = () => {
                 </motion.div>
               )}
 
-              {/* Theme Toggle Button */}
+              {/* Theme Toggle sliding switch */}
               <button
                 onClick={() => setIsDarkMode(!isDarkMode)}
-                className="p-2.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                className="relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-slate-200 dark:bg-slate-800 items-center hover:scale-[1.02] active:scale-[0.98]"
               >
-                {isDarkMode ? <Sun size={16} /> : <Moon size={16} />}
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white dark:bg-slate-900 shadow-md ring-0 transition duration-200 ease-in-out flex items-center justify-center ${
+                    isDarkMode ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                >
+                  {isDarkMode ? (
+                    <Moon size={11} className="text-sky-400 fill-sky-400" />
+                  ) : (
+                    <Sun size={11} className="text-amber-500 fill-amber-500" />
+                  )}
+                </span>
               </button>
 
               {/* Authentication Status / Profile Box */}
@@ -383,14 +397,41 @@ export const Navigation: React.FC = () => {
                 <div className="flex justify-between items-center pb-4 border-b border-slate-100 dark:border-slate-800">
                   <div>
                     <h2 className="font-display font-bold text-slate-800 dark:text-white">DMLT Odisha</h2>
-                    <span className="text-[10px] text-blue-500 font-bold uppercase">Syllabus Index</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-blue-500 font-bold uppercase">Syllabus Index</span>
+                      {user && (
+                        <span className="flex items-center gap-0.5 text-[9px] font-extrabold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 px-1.5 py-0.5 rounded-md border border-amber-100 dark:border-amber-900/20">
+                          <Flame size={10} className="fill-amber-500 text-amber-500" />
+                          {user.streakDays}d streak
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"
-                  >
-                    <X size={18} />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setIsDarkMode(!isDarkMode)}
+                      title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                      className="relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-slate-200 dark:bg-slate-800 items-center hover:scale-[1.02] active:scale-[0.98]"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white dark:bg-slate-900 shadow-md ring-0 transition duration-200 ease-in-out flex items-center justify-center ${
+                          isDarkMode ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      >
+                        {isDarkMode ? (
+                          <Moon size={11} className="text-sky-400 fill-sky-400" />
+                        ) : (
+                          <Sun size={11} className="text-amber-500 fill-amber-500" />
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
                 </div>
 
                 {sidebarSections.map((section, idx) => (

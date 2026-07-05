@@ -56,3 +56,91 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
+/* ================================================= */
+/* SPECIALIZED CSS PRINT MEDIA QUERIES */
+/* ================================================= */
+@media print {
+  /* 1. Hide all interactive and non-essential UI layout components */
+  #header-navbar,
+  #mobile-bottom-navbar,
+  aside,
+  button,
+  select,
+  input,
+  textarea,
+  form,
+  .no-print,
+  .fixed,
+  .absolute,
+  iframe,
+  .bg-gradient-to-r,
+  .bg-gradient-to-tr,
+  .shadow-xl,
+  .shadow-2xl,
+  .shadow-md {
+    display: none !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+
+  /* 2. Format page structure for pristine study notes printing */
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11pt !important;
+    line-height: 1.6 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Remove sidebar space on desktop main layout */
+  main {
+    padding-left: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* Ensure printable study content area takes full dimensions */
+  .printable-study-area, 
+  .printable-study-area * {
+    background: transparent !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border-color: #e2e8f0 !important;
+  }
+
+  /* 3. Page break and spacing optimisations */
+  @page {
+    size: A4 portrait;
+    margin: 1.5cm;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    page-break-after: avoid;
+    page-break-inside: avoid;
+    color: #000000 !important;
+    font-weight: bold !important;
+    margin-top: 1.5em !important;
+    margin-bottom: 0.5em !important;
+  }
+
+  p, li, blockquote, tr, pre {
+    page-break-inside: avoid;
+  }
+
+  /* Make links visible with details */
+  a:after {
+    content: " (" attr(href) ")";
+    font-size: 90%;
+  }
+
+  abbr[title]:after {
+    content: " (" attr(title) ")";
+  }
+}
+
+
