@@ -1,0 +1,6 @@
+{
+  "name": "DMLT Master Odisha",
+  "description": "India's most advanced premium learning platform for Diploma in Medical Laboratory Technology (DMLT) students and aspirants preparing for Odisha academic exams and Government jobs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
